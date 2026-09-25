@@ -63,7 +63,7 @@ types:
     - pnpm install --frozen-lockfile
     - pnpm run test:types
 
-image:
+docker-image:
   stage: image
   image: docker:28
   services:
