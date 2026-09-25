@@ -1,0 +1,82 @@
+# npmx in air-gapped mode. Replace the <...> placeholders, then:
+#   oc apply -f deploy/openshift/npmx.yaml
+#
+# Create the secret separately so its values stay out of version control:
+#   oc create secret generic npmx \
+#     --from-literal=NUXT_SESSION_PASSWORD=$(openssl rand -hex 32) \
+#     --from-literal=NUXT_IMAGE_PROXY_SECRET=$(openssl rand -hex 32)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: npmx
+  labels:
+    app: npmx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: npmx
+  template:
+    metadata:
+      labels:
+        app: npmx
+    spec:
+      containers:
+        - name: npmx
+          image: <registry>/<project>/npmx-airgap:<tag>
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NUXT_AIRGAP_REGISTRY_URL
+              value: https://<registry-host>/artifactory/api/npm/npm
+          envFrom:
+            - secretRef:
+                name: npmx
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              memory: 1Gi
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3000
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 3000
+            initialDelaySeconds: 15
+          volumeMounts:
+            - name: cache
+              mountPath: /app/.cache
+      volumes:
+        # Response cache; losing it only makes the next requests slower.
+        - name: cache
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: npmx
+spec:
+  selector:
+    app: npmx
+  ports:
+    - port: 80
+      targetPort: 3000
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: npmx
+spec:
+  to:
+    kind: Service
+    name: npmx
+  port:
+    targetPort: 3000
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

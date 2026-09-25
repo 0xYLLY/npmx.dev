@@ -1,0 +1,14 @@
+.git
+node_modules
+**/node_modules
+.output
+.nuxt
+.nitro
+.cache
+.data
+.env
+.env.*
+coverage
+test-results
+playwright-report
+.lighthouseci
