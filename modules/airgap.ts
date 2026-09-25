@@ -27,14 +27,10 @@ export default defineNuxtModule({
   meta: {
     name: 'airgap',
   },
-  setup(_, nuxt) {
+  setup() {
     if (!isAirgapBuild()) return
 
     const resolver = createResolver(import.meta.url)
-
-    nuxt.options.runtimeConfig.airgap = {
-      registryUrl: '',
-    }
 
     addServerPlugin(resolver.resolve('./runtime/airgap/server/outbound-fetch'))
     addServerHandler({
@@ -50,11 +46,3 @@ export default defineNuxtModule({
     addPlugin(resolver.resolve('./runtime/airgap/app/outbound-fetch.client'))
   },
 })
-
-declare module 'nuxt/schema' {
-  interface RuntimeConfig {
-    airgap: {
-      registryUrl: string
-    }
-  }
-}
