@@ -1,8 +1,11 @@
 # Checks and air-gapped image builds for this fork.
 #
 # Merge requests run lint, unit tests, and the type check; the image build is
-# available as a manual job. Merges to main and tags build the image and push it
-# to this project's container registry:
+# available as a manual job. Every image build saves the image as a downloadable
+# job artifact, npmx-airgap-<short sha>.tar.gz, for transfer into the air gap:
+#   docker load -i npmx-airgap-<short sha>.tar.gz   # loads npmx-airgap:<short sha>
+#
+# Merges to main and tags also push the image to this project's container registry:
 #   main  -> $CI_REGISTRY_IMAGE:<short sha> and :latest
 #   tag   -> $CI_REGISTRY_IMAGE:<tag>
 
@@ -85,7 +88,9 @@ docker-image:
         PUSH: 'true'
         TAGS: $CI_COMMIT_TAG
   script:
-    - docker build --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" .
+    - docker build --tag "npmx-airgap:$CI_COMMIT_SHORT_SHA" --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" .
+    - docker save "npmx-airgap:$CI_COMMIT_SHORT_SHA" | gzip > "npmx-airgap-$CI_COMMIT_SHORT_SHA.tar.gz"
+    - ls -lh "npmx-airgap-$CI_COMMIT_SHORT_SHA.tar.gz"
     - |
       if [ "$PUSH" = "true" ]; then
         echo "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
@@ -94,3 +99,8 @@ docker-image:
           docker push "$CI_REGISTRY_IMAGE:$tag"
         done
       fi
+  artifacts:
+    name: npmx-airgap-$CI_COMMIT_SHORT_SHA
+    paths:
+      - npmx-airgap-$CI_COMMIT_SHORT_SHA.tar.gz
+    expire_in: 2 weeks
