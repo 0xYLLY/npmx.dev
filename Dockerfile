@@ -7,10 +7,9 @@
 #     -e NUXT_SESSION_PASSWORD=<random> -e NUXT_IMAGE_PROXY_SECRET=<random> \
 #     npmx-airgap
 
-FROM node:24-slim AS build
-# The postinstall and build scripts call git; they tolerate a missing repository.
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+# The full image provides git (called by the build scripts) and the Python and
+# C++ toolchain that native dependencies such as better-sqlite3 compile with.
+FROM node:24 AS build
 RUN corepack enable
 WORKDIR /app
 COPY . .
