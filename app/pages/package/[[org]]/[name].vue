@@ -29,6 +29,7 @@ onMounted(() => {
 })
 
 const { packageName, requestedVersion } = usePackageRoute()
+const { airgap } = useRuntimeConfig().public
 
 const { data: resolvedVersion, status: resolvedStatus } = await useResolvedVersion(
   packageName,
@@ -692,8 +693,8 @@ const showSkeleton = shallowRef(false)
               </dd>
             </div>
 
-            <!-- Vulnerabilities count -->
-            <div class="space-y-1 sm:col-span-2">
+            <!-- Vulnerabilities count (the vulnerability database is unreachable when air-gapped) -->
+            <div v-if="!airgap" class="space-y-1 sm:col-span-2">
               <dt class="text-xs text-fg-subtle uppercase tracking-wider">
                 {{ $t('package.stats.vulns') }}
               </dt>
@@ -905,7 +906,7 @@ const showSkeleton = shallowRef(false)
           <!-- Vulnerability scan -->
           <ClientOnly>
             <PackageVulnerabilityTree
-              v-if="resolvedVersion"
+              v-if="resolvedVersion && !airgap"
               :package-name="pkg.name"
               :version="resolvedVersion"
             />
@@ -943,6 +944,7 @@ const showSkeleton = shallowRef(false)
 
             <!-- Download stats -->
             <PackageWeeklyDownloadStats
+              v-if="!airgap"
               :packageName="pkg.name"
               :version="resolvedVersion"
               :createdIso="pkg?.time?.created ?? null"

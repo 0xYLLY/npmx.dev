@@ -44,7 +44,10 @@ export function blockedRequestError(host: string): TypeError {
 /** Public hosts that npmx replaces when air-gapped. */
 export const NPM_REGISTRY_HOST = 'registry.npmjs.org'
 export const FAST_NPM_META_HOST = 'npm.antfu.dev'
+export const JSDELIVR_CDN_HOST = 'cdn.jsdelivr.net'
+export const JSDELIVR_DATA_HOST = 'data.jsdelivr.com'
 
 /** Root-relative paths where npmx serves those replacements. */
 export const REGISTRY_PROXY_PATH = '/_registry'
 export const VERSION_META_PATH = '/_meta'
+export const JSDELIVR_PATH = '/_jsdelivr'

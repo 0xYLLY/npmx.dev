@@ -142,6 +142,7 @@
     "markdown-it-anchor": "9.2.1",
     "msw": "catalog:msw",
     "msw-storybook-addon": "catalog:storybook",
+    "npm-high-impact": "1.13.0",
     "rolldown": "1.2.4",
     "schema-dts": "2.0.0",
     "storybook": "catalog:storybook",

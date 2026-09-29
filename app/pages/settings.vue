@@ -3,6 +3,7 @@ import type { LocaleObject } from '@nuxtjs/i18n'
 
 const router = useRouter()
 const { settings } = useSettings()
+const { airgap } = useRuntimeConfig().public
 const { locale, locales, setLocale: setNuxti18nLocale } = useI18n()
 const colorMode = useColorMode()
 const { currentLocaleStatus, isSourceLocale } = useI18nStatus()
@@ -190,7 +191,8 @@ useSeoMeta({
             {{ $t('settings.sections.search') }}
           </h2>
           <div class="bg-bg-subtle border border-border rounded-lg p-4 sm:p-6">
-            <div class="space-y-2">
+            <!-- Air-gapped builds only search the registry, so there is no source to choose -->
+            <div v-if="!airgap" class="space-y-2">
               <label for="search-provider-select" class="block text-sm text-fg font-medium">
                 {{ $t('settings.data_source.label') }}
               </label>
@@ -244,7 +246,7 @@ useSeoMeta({
               </a>
             </div>
 
-            <div class="border-t border-border my-4" />
+            <div v-if="!airgap" class="border-t border-border my-4" />
 
             <!-- Instant Search toggle -->
             <SettingsToggle

@@ -50,6 +50,8 @@ export default defineNuxtConfig({
       redisRestToken: process.env.UPSTASH_KV_REST_API_TOKEN || process.env.KV_REST_API_TOKEN || '',
     },
     public: {
+      // Set by air-gapped builds to hide features that need the internet (see modules/airgap.ts)
+      airgap: false,
       // Algolia npm-search index (maintained by Algolia & jsDelivr, used by yarnpkg.com et al.)
       algolia: {
         appId: 'OFCNCOG2CU',

@@ -132,8 +132,11 @@ useCommandPaletteContextCommands(
 )
 
 // Docs URL: use our generated API docs
+// API docs, download stats, and likes need services that air-gapped builds can't reach.
+const { airgap } = useRuntimeConfig().public
+
 const docsLink = computed((): RouteLocationRaw | null => {
-  if (!props.pkg?.name || !props.resolvedVersion) return null
+  if (airgap || !props.pkg?.name || !props.resolvedVersion) return null
 
   return docsRoute(props.pkg.name, props.resolvedVersion)
 })
@@ -196,7 +199,7 @@ const timelineLink = computed((): RouteLocationRaw | null => {
 })
 
 const statsLink = computed((): RouteLocationRaw | null => {
-  if (props.pkg == null || props.resolvedVersion == null) return null
+  if (airgap || props.pkg == null || props.resolvedVersion == null) return null
   return packageStatsRoute(props.pkg.name, props.resolvedVersion)
 })
 
@@ -249,7 +252,7 @@ useShortcuts({
       </h1>
       <!-- Package metrics -->
       <div class="flex gap-2 flex-wrap items-stretch">
-        <PackageLikes :packageName />
+        <PackageLikes v-if="!airgap" :packageName />
 
         <LinkBase
           variant="button-secondary"

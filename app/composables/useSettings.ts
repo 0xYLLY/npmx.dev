@@ -208,8 +208,14 @@ export function useSearchProvider() {
   const { settings } = useSettings()
   const isMounted = useMounted()
 
+  // Air-gapped builds search the registry proxy; Algolia is unreachable.
+  const { airgap } = useRuntimeConfig().public
+
   const searchProvider = computed({
-    get: () => (isMounted.value ? settings.value.searchProvider : DEFAULT_SETTINGS.searchProvider),
+    get: () => {
+      if (airgap) return 'npm'
+      return isMounted.value ? settings.value.searchProvider : DEFAULT_SETTINGS.searchProvider
+    },
     set: (value: SearchProvider) => {
       settings.value.searchProvider = value
     },
@@ -217,7 +223,7 @@ export function useSearchProvider() {
 
   const searchProviderValue = computed(() => {
     const p = normalizeSearchParam(route.query.p)
-    if (p === 'npm' || searchProvider.value === 'npm') return 'npm'
+    if (airgap || p === 'npm' || searchProvider.value === 'npm') return 'npm'
     return 'algolia'
   })
 

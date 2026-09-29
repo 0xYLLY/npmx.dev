@@ -1,16 +1,21 @@
 import {
   blockedRequestError,
   FAST_NPM_META_HOST,
+  JSDELIVR_CDN_HOST,
+  JSDELIVR_DATA_HOST,
+  JSDELIVR_PATH,
   NPM_REGISTRY_HOST,
+  REGISTRY_PROXY_PATH,
   resolveOutbound,
   VERSION_META_PATH,
 } from '../outbound'
 
 /**
  * Routes every server-side request made with `fetch` (which `$fetch`, ofetch,
- * and fast-npm-meta all call at request time): npm registry requests go to the
- * configured registry, fast-npm-meta requests go to npmx's own implementation,
- * and requests to any other external host fail immediately.
+ * and fast-npm-meta all call at request time). npm registry, fast-npm-meta, and
+ * jsDelivr requests go to npmx's own routes, which are backed by the configured
+ * registry; requests to the registry itself (tarballs) pass through; requests to
+ * any other external host fail immediately.
  */
 export default defineNitroPlugin(nitroApp => {
   // Pre-rendering runs inside the build process, which still needs the internet
@@ -25,8 +30,10 @@ export default defineNitroPlugin(nitroApp => {
   const rules = {
     allowedHosts: [new URL(registryUrl).host],
     rewrites: {
-      [NPM_REGISTRY_HOST]: registryUrl,
+      [NPM_REGISTRY_HOST]: REGISTRY_PROXY_PATH,
       [FAST_NPM_META_HOST]: VERSION_META_PATH,
+      [JSDELIVR_CDN_HOST]: `${JSDELIVR_PATH}/cdn`,
+      [JSDELIVR_DATA_HOST]: `${JSDELIVR_PATH}/data`,
     },
   }
   const originalFetch = globalThis.fetch

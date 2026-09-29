@@ -354,8 +354,11 @@ const canPublishToScope = computed(() => {
 })
 
 // Show claim prompt when valid name, available, either not connected or connected and has permission
+const { airgap } = useRuntimeConfig().public
+
 const showClaimPrompt = computed(() => {
-  if (!isValidPackageName.value) return false
+  // Claiming publishes to the public npm registry, which air-gapped builds can't reach.
+  if (airgap || !isValidPackageName.value) return false
   if (isConnected.value && !canPublishToScope.value) return false
 
   const avail = packageAvailability.value
@@ -704,7 +707,7 @@ onBeforeUnmount(() => {
           <span class="i-lucide:arrow-left rtl-flip w-4 h-4" aria-hidden="true" />
           <span class="hidden sm:inline">{{ $t('nav.back') }}</span>
         </button>
-        <SearchProviderToggle v-else />
+        <SearchProviderToggle v-else-if="!airgap" />
       </div>
 
       <PackageSelectionView
