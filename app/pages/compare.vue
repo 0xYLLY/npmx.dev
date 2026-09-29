@@ -11,6 +11,7 @@ definePageMeta({
 })
 
 const { locale } = useI18n()
+const { airgap } = useRuntimeConfig().public
 const { copied, copy } = useClipboard({ copiedDuring: 2000 })
 
 // Sync packages with URL query param (stable ref - doesn't change on other query changes)
@@ -464,14 +465,17 @@ useSeoMeta({
             </TabPanel>
           </TabRoot>
 
-          <h2
-            id="trends-comparison-heading"
-            class="text-xs text-fg-subtle uppercase tracking-wider mb-4 mt-10"
-          >
-            {{ $t('compare.facets.trends.title') }}
-          </h2>
+          <!-- The trends chart shows downloads and likes, which air-gapped builds can't reach -->
+          <template v-if="!airgap">
+            <h2
+              id="trends-comparison-heading"
+              class="text-xs text-fg-subtle uppercase tracking-wider mb-4 mt-10"
+            >
+              {{ $t('compare.facets.trends.title') }}
+            </h2>
 
-          <CompareLineChart :packages="packages.filter(p => p !== NO_DEPENDENCY_ID)" />
+            <CompareLineChart :packages="packages.filter(p => p !== NO_DEPENDENCY_ID)" />
+          </template>
         </div>
 
         <div v-else-if="status === 'error'" class="text-center py-12" role="alert">
