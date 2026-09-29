@@ -98,7 +98,7 @@ export default defineNuxtModule({
     // Drop the Vercel analytics scripts and the routes that forward them to npmx.dev.
     nuxt.hook('app:resolve', app => {
       app.plugins = app.plugins.filter(
-        plugin => !/vercel-(speed-insights|analytics)/.test(plugin.src),
+        plugin => !/vercel-(?:speed-insights|analytics)/.test(plugin.src),
       )
     })
     for (const route of Object.keys(nuxt.options.routeRules ?? {})) {

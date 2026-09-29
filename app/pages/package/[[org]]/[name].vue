@@ -628,7 +628,8 @@ const showSkeleton = shallowRef(false)
                     </ClientOnly>
                   </template>
                 </span>
-                <ButtonGroup v-if="dependencyCount > 0" class="ms-auto">
+                <!-- The graph and tree are external sites, unreachable when air-gapped -->
+                <ButtonGroup v-if="dependencyCount > 0 && !airgap" class="ms-auto">
                   <LinkBase
                     variant="button-secondary"
                     size="sm"

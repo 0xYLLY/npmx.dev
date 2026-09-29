@@ -9,7 +9,7 @@ export interface FacetInfoWithLabels extends Omit<FacetInfo, 'id'> {
 }
 
 /** Facets whose data comes from services that air-gapped builds can't reach. */
-const AIRGAP_UNAVAILABLE_FACETS: ComparisonFacet[] = new Set([
+const AIRGAP_UNAVAILABLE_FACETS: ReadonlySet<ComparisonFacet> = new Set<ComparisonFacet>([
   'downloads',
   'vulnerabilities',
   'totalLikes',
@@ -34,8 +34,7 @@ function getFacetsInCategory(category: string): ComparisonFacet[] {
 export function useFacetSelection(queryParam = 'facets') {
   // Air-gapped builds can't reach the download, vulnerability, likes, or GitHub services.
   const { airgap } = useRuntimeConfig().public
-  const isAvailable = (facet: ComparisonFacet) =>
-    !airgap || !AIRGAP_UNAVAILABLE_FACETS.has(facet)
+  const isAvailable = (facet: ComparisonFacet) => !airgap || !AIRGAP_UNAVAILABLE_FACETS.has(facet)
   const availableFacets = ALL_FACETS.filter(isAvailable)
   const defaultFacets = DEFAULT_FACETS.filter(isAvailable)
 
