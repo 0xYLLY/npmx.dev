@@ -43,9 +43,7 @@ export default defineNuxtConfig({
     },
     oauthJwkOne: process.env.OAUTH_JWK_ONE || undefined,
     // Private npm registry used by air-gapped builds (see modules/airgap.ts)
-    airgap: {
-      registryUrl: '',
-    },
+    registryUrl: '',
     // Upstash Redis for distributed OAuth token refresh locking in production
     upstash: {
       redisRestUrl: process.env.UPSTASH_KV_REST_API_URL || process.env.KV_REST_API_URL || '',

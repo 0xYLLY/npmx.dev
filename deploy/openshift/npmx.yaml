@@ -27,7 +27,7 @@ spec:
           ports:
             - containerPort: 3000
           env:
-            - name: NUXT_AIRGAP_REGISTRY_URL
+            - name: NUXT_REGISTRY_URL
               value: https://<registry-host>/artifactory/api/npm/npm
           envFrom:
             - secretRef:

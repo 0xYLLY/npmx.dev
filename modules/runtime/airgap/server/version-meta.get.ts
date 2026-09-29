@@ -33,6 +33,11 @@ export default defineEventHandler(async event => {
           : resolveLatestVersion(packument, specifier, { metadata, now })
       } catch (error) {
         const status = (error as { statusCode?: number }).statusCode ?? 502
+        if (status !== 404) {
+          // Surfaces TLS, DNS, proxy, and authentication problems reaching the registry.
+          // eslint-disable-next-line no-console
+          console.error(`[airgap] registry request for ${name} failed:`, error)
+        }
         return packageError(name, status, status === 404 ? 'Package not found' : 'Registry error')
       }
     }),

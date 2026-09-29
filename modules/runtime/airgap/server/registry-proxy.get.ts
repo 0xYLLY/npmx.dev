@@ -5,7 +5,7 @@ import { REGISTRY_PROXY_PATH } from '../outbound'
  * registry doesn't need CORS and its address stays on the server.
  */
 export default defineEventHandler(async event => {
-  const { registryUrl } = useRuntimeConfig(event).airgap
+  const { registryUrl } = useRuntimeConfig(event)
   const { pathname, search } = getRequestURL(event)
   const target = `${registryUrl.replace(/\/$/, '')}${pathname.slice(REGISTRY_PROXY_PATH.length)}${search}`
 

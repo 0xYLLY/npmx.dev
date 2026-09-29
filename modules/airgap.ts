@@ -18,7 +18,7 @@ export function isAirgapBuild(): boolean {
 /**
  * Air-gapped mode.
  *
- * npm registry requests go to the registry at `NUXT_AIRGAP_REGISTRY_URL` (read
+ * npm registry requests go to the registry at `NUXT_REGISTRY_URL` (read
  * at runtime), fast-npm-meta lookups are computed locally from registry data,
  * and requests to any other external host fail immediately. Features that
  * depend on those hosts show their empty or error states.

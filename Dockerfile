@@ -3,7 +3,7 @@
 #
 #   docker build -t npmx-airgap .
 #   docker run -p 3000:3000 \
-#     -e NUXT_AIRGAP_REGISTRY_URL=https://<registry-host>/artifactory/api/npm/npm \
+#     -e NUXT_REGISTRY_URL=https://<registry-host>/artifactory/api/npm/npm \
 #     -e NUXT_SESSION_PASSWORD=<random> -e NUXT_IMAGE_PROXY_SECRET=<random> \
 #     npmx-airgap
 

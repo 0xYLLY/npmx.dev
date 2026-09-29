@@ -17,9 +17,9 @@ export default defineNitroPlugin(nitroApp => {
   // (fonts, for example), and the build runs where the internet is reachable.
   if (import.meta.prerender) return
 
-  const { registryUrl } = useRuntimeConfig().airgap
+  const { registryUrl } = useRuntimeConfig()
   if (!registryUrl) {
-    throw new Error('NUXT_AIRGAP_REGISTRY_URL must be set when npmx runs in air-gapped mode')
+    throw new Error('NUXT_REGISTRY_URL must be set when npmx runs in air-gapped mode')
   }
 
   const rules = {
