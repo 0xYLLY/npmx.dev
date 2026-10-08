@@ -62,12 +62,15 @@ spec:
           envFrom:
             - secretRef:
                 name: npmx
+          # Opening a package with thousands of versions briefly needs about
+          # 1.5Gi, so the limit leaves room above the usual few hundred Mi.
           resources:
             requests:
               cpu: 500m
               memory: 1Gi
             limits:
-              memory: 1Gi
+              cpu: '1'
+              memory: 2Gi
           readinessProbe:
             httpGet:
               path: /
