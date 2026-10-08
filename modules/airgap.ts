@@ -30,6 +30,8 @@ interface AlgoliaConfig {
 }
 
 const ALGOLIA_BATCH_SIZE = 1000
+const CACHE_MAX_ENTRIES = 5000
+const CACHE_MAX_BYTES = 256 * 1024 * 1024
 
 /**
  * Fetches search metadata for npm's high-impact packages from the Algolia
@@ -103,6 +105,16 @@ export default defineNuxtModule({
     })
     for (const route of Object.keys(nuxt.options.routeRules ?? {})) {
       if (route.startsWith('/_v/')) delete nuxt.options.routeRules![route]
+    }
+
+    // Registry responses are cached in memory. Packuments run to several
+    // megabytes each, so the cache drops the least recently used entries once
+    // it reaches a fixed size.
+    nuxt.options.nitro.storage ??= {}
+    nuxt.options.nitro.storage.cache = {
+      driver: 'lruCache',
+      max: CACHE_MAX_ENTRIES,
+      maxSize: CACHE_MAX_BYTES,
     }
 
     // The search index is bundled as a server asset. It lives outside the build

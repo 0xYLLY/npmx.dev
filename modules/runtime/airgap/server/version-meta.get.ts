@@ -32,16 +32,8 @@ export default defineEventHandler(async event => {
           ? listVersions(packument, { metadata, after, now })
           : resolveLatestVersion(packument, specifier, { metadata, now })
       } catch (error) {
+        // The registry proxy logs the cause of failures other than 404.
         const status = (error as { statusCode?: number }).statusCode ?? 502
-        if (status !== 404) {
-          // Surfaces TLS, DNS, proxy, and authentication problems reaching the registry.
-          // eslint-disable-next-line no-console
-          // The error names registry.npmjs.org, the URL before it was routed to the registry.
-          console.error(
-            `[airgap] request for ${name} to ${useRuntimeConfig(event).registryUrl} failed:`,
-            error,
-          )
-        }
         return packageError(name, status, status === 404 ? 'Package not found' : 'Registry error')
       }
     }),

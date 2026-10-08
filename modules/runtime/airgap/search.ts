@@ -131,30 +131,38 @@ export interface SearchPage {
   total: number
 }
 
+/** An index entry that matches a query, with its ranking score. */
+export interface SearchMatch {
+  entry: SearchIndexEntry
+  score: number
+}
+
 /**
  * Ranks entries by text relevance weighted by popularity, the way npm search
- * favors widely used packages for the same match quality.
+ * favors widely used packages for the same match quality. Best match first.
  */
-export function searchIndex(
-  entries: readonly SearchIndexEntry[],
-  text: string,
-  options: { from: number; size: number },
-): SearchPage {
+export function rankIndex(entries: readonly SearchIndexEntry[], text: string): SearchMatch[] {
   const query = parseQuery(text)
-  if (query.unsupported || (!query.terms.length && !query.keywords.length)) {
-    return { results: [], total: 0 }
-  }
+  if (query.unsupported || (!query.terms.length && !query.keywords.length)) return []
 
   const fullText = query.terms.join(' ')
-  const matches: { entry: SearchIndexEntry; score: number }[] = []
+  const matches: SearchMatch[] = []
   for (const entry of entries) {
     const score = relevance(entry, query, fullText)
     if (score > 0) {
       matches.push({ entry, score: score * (1 + Math.log10(entry.weeklyDownloads + 1) / 4) })
     }
   }
-  matches.sort((a, b) => b.score - a.score)
+  return matches.sort((a, b) => b.score - a.score)
+}
 
+/** One page of the ranked matches for a query. */
+export function searchIndex(
+  entries: readonly SearchIndexEntry[],
+  text: string,
+  options: { from: number; size: number },
+): SearchPage {
+  const matches = rankIndex(entries, text)
   return {
     results: matches
       .slice(options.from, options.from + options.size)

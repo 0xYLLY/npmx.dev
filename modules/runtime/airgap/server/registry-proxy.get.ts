@@ -1,13 +1,21 @@
 import type { Packument } from '#shared/types/npm-registry'
+import type { AvailabilityStore } from '../availability'
 import type { SearchIndexEntry } from '../search'
+import { availablePage } from '../availability'
 import { REGISTRY_PROXY_PATH } from '../outbound'
-import { packumentToSearchIndexEntry, searchIndex, toSearchResult } from '../search'
+import { packumentToSearchIndexEntry, rankIndex, toSearchResult } from '../search'
 import { resolveSpecifier } from '../version-meta'
+import { createAvailabilityStore } from './availability-store'
 
 const MAX_SEARCH_SIZE = 250
 const PACKAGE_NAME = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/
 const MISSING_PACKAGE_TTL_MS = 5 * 60 * 1000
 const MAX_MISSING_PACKAGES = 10_000
+const AVAILABILITY_TTL_MS = 24 * 60 * 60 * 1000
+const DEFAULT_AVAILABILITY_DIR = './.cache/availability'
+// Bounds how many packuments one search requests from the registry.
+const MAX_AVAILABILITY_CHECKS = 60
+const AVAILABILITY_CONCURRENCY = 8
 
 /**
  * Package names the registry recently reported as missing. Search looks up
@@ -37,6 +45,10 @@ async function getPackument(registryUrl: string, name: string, path: string): Pr
     if (statusCode === 404) {
       if (missingPackages.size >= MAX_MISSING_PACKAGES) missingPackages.clear()
       missingPackages.set(name, Date.now() + MISSING_PACKAGE_TTL_MS)
+    } else {
+      // Surfaces TLS, DNS, proxy, and authentication problems reaching the registry.
+      // eslint-disable-next-line no-console
+      console.error(`[airgap] GET ${registryUrl}${path} failed:`, error)
     }
     throw createError({ statusCode, message: 'Registry request failed' })
   }
@@ -51,17 +63,41 @@ function loadSearchIndex(): Promise<SearchIndexEntry[]> {
   return searchIndexEntries
 }
 
+let availabilityStore: AvailabilityStore | undefined
+
+function useAvailabilityStore(registryUrl: string, dir: string): AvailabilityStore {
+  availabilityStore ??= createAvailabilityStore({
+    dir: dir || DEFAULT_AVAILABILITY_DIR,
+    ttlMs: AVAILABILITY_TTL_MS,
+    lookup: async name => {
+      try {
+        const packument = await getPackument(registryUrl, name, `/${encodePackageName(name)}`)
+        return packumentToSearchIndexEntry(packument)
+      } catch (error) {
+        return (error as { statusCode?: number }).statusCode === 404 ? null : undefined
+      }
+    },
+  })
+  return availabilityStore
+}
+
 /**
- * Answers npm search from the index bundled at build time. An exact package
- * name is also looked up in the registry, so packages outside the index, such
- * as internal ones, are found by name.
+ * Answers npm search from the index bundled at build time, listing only the
+ * packages the registry has. An exact package name is also looked up in the
+ * registry, so packages outside the index, such as internal ones, are found by
+ * name.
  */
-async function search(params: URLSearchParams) {
+async function search(params: URLSearchParams, store: AvailabilityStore) {
   const text = params.get('text')?.trim() ?? ''
   const size = Math.min(Number(params.get('size')) || 20, MAX_SEARCH_SIZE)
   const from = Number(params.get('from')) || 0
 
-  const page = searchIndex(await loadSearchIndex(), text, { from, size })
+  const page = await availablePage(rankIndex(await loadSearchIndex(), text), store, {
+    from,
+    size,
+    maxChecks: MAX_AVAILABILITY_CHECKS,
+    concurrency: AVAILABILITY_CONCURRENCY,
+  })
   const name = text.toLowerCase()
 
   if (from === 0 && PACKAGE_NAME.test(name) && page.results[0]?.package.name !== name) {
@@ -97,13 +133,15 @@ function parsePackagePath(path: string): { name: string; specifier?: string } | 
  * don't always offer them; everything else is forwarded.
  */
 export default defineEventHandler(async event => {
-  const { registryUrl } = useRuntimeConfig(event)
+  const { registryUrl, availabilityDir } = useRuntimeConfig(event)
   const { pathname, search: query, searchParams } = getRequestURL(event)
   const path = pathname.slice(REGISTRY_PROXY_PATH.length)
-
-  if (path === '/-/v1/search') return search(searchParams)
-
   const baseUrl = registryUrl.replace(/\/$/, '')
+
+  if (path === '/-/v1/search') {
+    return search(searchParams, useAvailabilityStore(baseUrl, availabilityDir))
+  }
+
   const packageRequest = parsePackagePath(path)
   if (packageRequest) {
     const { name, specifier } = packageRequest
