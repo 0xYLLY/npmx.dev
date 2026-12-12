@@ -7,6 +7,7 @@ const pagesWithLocalFilter = new Set(['~username', 'org'])
 const SEARCH_DEBOUNCE_MS = 100
 
 export function useGlobalSearch(place: 'header' | 'content' = 'content') {
+  const { airgap } = useRuntimeConfig().public
   const { settings } = useSettings()
   const { searchProvider, searchProviderValue } = useSearchProvider()
 
@@ -25,6 +26,8 @@ export function useGlobalSearch(place: 'header' | 'content' = 'content') {
   const committedSearchQuery = useState<string>('committed-search-query', () => searchQuery.value)
 
   const commitSearchQuery = debounce((val: string) => {
+    // A link or a different search box can supersede a pending keystroke.
+    if (val !== searchQuery.value) return
     committedSearchQuery.value = val
   }, SEARCH_DEBOUNCE_MS)
 
@@ -35,11 +38,20 @@ export function useGlobalSearch(place: 'header' | 'content' = 'content') {
     }
   })
 
-  // clean search input when navigating away from search page
+  // Keep the global input in sync with navigation.
   watch(
     () => route.query.q,
     urlQuery => {
       const value = normalizeSearchParam(urlQuery)
+      // Following a catalog link submits the filter even with instant search off.
+      // Leave the debounce in place for URL updates from the input itself.
+      if (airgap && route.name === 'search') {
+        if (value !== searchQuery.value || !settings.value.instantSearch) {
+          searchQuery.value = value
+          committedSearchQuery.value = value
+        }
+        return
+      }
       if (!value) searchQuery.value = ''
       if (!searchQuery.value) searchQuery.value = value
     },
@@ -47,6 +59,7 @@ export function useGlobalSearch(place: 'header' | 'content' = 'content') {
 
   // Updates URL when search query changes (immediately for instantSearch or after Enter hit otherwise)
   const updateUrlQueryImpl = (value: string, provider: 'npm' | 'algolia') => {
+    if (value !== searchQuery.value) return
     const isSameQuery = route.query.q === value && route.query.p === provider
     // Don't navigate away from pages that use ?q for local filtering
     if ((pagesWithLocalFilter.has(route.name as string) && place === 'content') || isSameQuery) {

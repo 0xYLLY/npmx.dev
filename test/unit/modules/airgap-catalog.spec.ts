@@ -50,6 +50,13 @@ afterEach(async () => {
 })
 
 describe('bundled catalog', () => {
+  it('does not suggest a maintainer filter from a single live result', async () => {
+    lookup.mockResolvedValueOnce({ ...found('owner'), maintainers: [{ name: 'owner' }] })
+    const page = await search('owner')
+    expect(page.objects[0]?.package.maintainers).toEqual([{ name: 'owner' }])
+    expect(page.catalog.suggestions).toEqual([])
+  })
+
   it('continues from a cold empty page and reuses confirmed answers on a warm search', async () => {
     lookup.mockImplementation(async name => {
       if (name === 'demo-79') return found(name)

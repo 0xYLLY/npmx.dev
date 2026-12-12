@@ -188,11 +188,8 @@ export async function searchCatalog(
     const org =
       snapshot?.scopes.has(name) ??
       page.results.some(hit => hit.package.name.toLowerCase().startsWith(`@${name}/`))
-    const user =
-      snapshot?.maintainers.has(name) ??
-      page.results.some(hit =>
-        hit.package.maintainers?.some(person => person.name?.toLowerCase() === name),
-      )
+    // The bundled index filters candidates before live metadata is available.
+    const user = snapshot?.maintainers.has(name)
     if (org && !text.startsWith('~')) catalog.suggestions.push({ type: 'org', name, exists: true })
     else if (user && !text.startsWith('@'))
       catalog.suggestions.push({ type: 'user', name, exists: true })
