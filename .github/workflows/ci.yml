@@ -32,7 +32,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@313600b80b104eadebb9111787d37a2e83e014ca # v1.17.0
         with:
-          node-version: lts/*
+          node-version: '24'
           sfw: true
           # root only, no scripts
           run-install: |
@@ -52,7 +52,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@313600b80b104eadebb9111787d37a2e83e014ca # v1.17.0
         with:
-          node-version: lts/*
+          node-version: '24'
           cache: true
           sfw: true
 
@@ -70,7 +70,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@313600b80b104eadebb9111787d37a2e83e014ca # v1.17.0
         with:
-          node-version: lts/*
+          node-version: '24'
           cache: true
           sfw: true
 
@@ -79,7 +79,7 @@ jobs:
 
       - parallel:
           - name: ⬆︎ Upload test results to Codecov
-            if: ${{ !cancelled() }}
+            if: ${{ !cancelled() && github.repository == 'npmx-dev/npmx.dev' }}
             uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
             with:
               disable_search: true
@@ -90,7 +90,7 @@ jobs:
               CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
           - name: ⬆︎ Upload coverage reports to Codecov
-            if: ${{ !cancelled() }}
+            if: ${{ !cancelled() && github.repository == 'npmx-dev/npmx.dev' }}
             uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
             with:
               disable_search: true
@@ -110,7 +110,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@313600b80b104eadebb9111787d37a2e83e014ca # v1.17.0
         with:
-          node-version: lts/*
+          node-version: '24'
           cache: true
           sfw: true
 
@@ -122,7 +122,7 @@ jobs:
 
       - parallel:
           - name: ⬆︎ Upload test results to Codecov
-            if: ${{ !cancelled() }}
+            if: ${{ !cancelled() && github.repository == 'npmx-dev/npmx.dev' }}
             uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
             with:
               disable_search: true
@@ -133,7 +133,7 @@ jobs:
               CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
           - name: ⬆︎ Upload coverage reports to Codecov
-            if: ${{ !cancelled() }}
+            if: ${{ !cancelled() && github.repository == 'npmx-dev/npmx.dev' }}
             uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
             with:
               disable_search: true
@@ -165,7 +165,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@313600b80b104eadebb9111787d37a2e83e014ca # v1.17.0
         with:
-          node-version: lts/*
+          node-version: '24'
           cache: true
           sfw: true
 
@@ -178,7 +178,7 @@ jobs:
         run: vp run test:browser:prebuilt
 
       - name: ⬆︎ Upload test results to Codecov
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.repository == 'npmx-dev/npmx.dev' }}
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
         with:
           disable_search: true
@@ -203,7 +203,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@313600b80b104eadebb9111787d37a2e83e014ca # v1.17.0
         with:
-          node-version: lts/*
+          node-version: '24'
           cache: true
           sfw: true
 
@@ -227,7 +227,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@313600b80b104eadebb9111787d37a2e83e014ca # v1.17.0
         with:
-          node-version: lts/*
+          node-version: '24'
           cache: true
           sfw: true
 
@@ -245,7 +245,7 @@ jobs:
 
       - uses: voidzero-dev/setup-vp@313600b80b104eadebb9111787d37a2e83e014ca # v1.17.0
         with:
-          node-version: lts/*
+          node-version: '24'
           sfw: true
           # root only, no scripts
           run-install: |
