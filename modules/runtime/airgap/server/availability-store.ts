@@ -18,6 +18,7 @@ export interface AvailabilityStoreOptions {
 }
 
 const recordSchema = v.object({
+  name: v.string(),
   checkedAt: v.number(),
   entry: v.nullable(
     v.object({
@@ -57,8 +58,10 @@ export function createAvailabilityStore({
   let dirReady: Promise<unknown> | undefined
   let warned = false
 
-  const dir = join(root, 'v2', digest(registryUrl))
-  const fileFor = (name: string) => join(dir, `${digest(name)}.json`)
+  // Direct-mapped slots bound storage per registry even for arbitrary misses.
+  // A collision is a cache miss, including for records with a null entry.
+  const dir = join(root, 'v3', digest(registryUrl))
+  const fileFor = (name: string) => join(dir, `${digest(name).slice(0, 4)}.json`)
   const fresh = (record: AvailabilityRecord) =>
     isFresh(record, now(), record.entry === null ? negativeTtlMs : ttlMs)
 
@@ -70,6 +73,7 @@ export function createAvailabilityStore({
   async function read(name: string): Promise<AvailabilityRecord | undefined> {
     try {
       const record = v.parse(recordSchema, JSON.parse(await readFile(fileFor(name), 'utf8')))
+      if (record.name !== name) return
       if (record.entry && record.entry.name.toLowerCase() !== name.toLowerCase()) return
       return record
     } catch {
@@ -79,10 +83,12 @@ export function createAvailabilityStore({
   }
 
   async function write(name: string, record: AvailabilityRecord): Promise<void> {
+    const data = JSON.stringify({ name, ...record })
+    if (Buffer.byteLength(data) > 8192) return
     const temporary = join(dir, `.${randomUUID()}.tmp`)
     try {
       await (dirReady ??= mkdir(dir, { recursive: true }))
-      await writeFile(temporary, JSON.stringify(record))
+      await writeFile(temporary, data)
       await rename(temporary, fileFor(name))
     } catch {
       dirReady = undefined

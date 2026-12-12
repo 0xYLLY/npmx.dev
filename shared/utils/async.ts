@@ -35,3 +35,33 @@ export async function mapWithConcurrency<T, R>(
 
   return results
 }
+
+/**
+ * Runs at most `concurrency` tasks at once; up to `maxQueued` more wait their
+ * turn, and any beyond that are rejected.
+ */
+export function createTaskLimiter(
+  concurrency: number,
+  maxQueued: number,
+  overflow = () => new Error('Too many tasks queued'),
+) {
+  let active = 0
+  const queue: (() => void)[] = []
+
+  return async function run<T>(task: () => Promise<T>): Promise<T> {
+    if (active >= concurrency) {
+      if (queue.length >= maxQueued) throw overflow()
+      // A finishing task hands its slot over without decrementing `active`.
+      await new Promise<void>(resolve => queue.push(resolve))
+    } else {
+      active += 1
+    }
+    try {
+      return await task()
+    } finally {
+      const next = queue.shift()
+      if (next) next()
+      else active -= 1
+    }
+  }
+}

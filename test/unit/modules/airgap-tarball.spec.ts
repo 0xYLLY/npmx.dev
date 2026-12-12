@@ -1,11 +1,11 @@
+import { createTaskLimiter } from '#shared/utils/async'
 import { createHash, randomBytes } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   ArchiveError,
   buildFileNodes,
   contentTypeFor,
-  createTaskLimiter,
   DEFAULT_ARCHIVE_LIMITS,
   expectedDigest,
   extractTarball,
@@ -392,4 +392,25 @@ describe('contentTypeFor', () => {
     expect(contentTypeFor('logo.PNG')).toBe('image/png')
     expect(contentTypeFor('src/index.ts')).toBe('text/plain; charset=utf-8')
   })
+})
+
+it('evicts the oldest package even when all files and their listings have empty contents', async () => {
+  const data = gzip(tar([{ name: 'package/lib/empty.js' }]))
+  const integrity = 'sha512-' + createHash('sha512').update(data).digest('base64')
+  const registryFetch = vi.fn(async () => new Response(data))
+  vi.doMock('../../../modules/runtime/airgap/server/registry-client', () => ({ registryFetch }))
+  vi.stubGlobal('fetchNpmPackage', async () => ({
+    versions: { '1.0.0': { version: '1.0.0', dist: { tarball: 'fixture', integrity } } },
+  }))
+  try {
+    const { getPackageFiles } = await import('../../../modules/runtime/airgap/server/package-files')
+    const first = await getPackageFiles('pkg-0', '1.0.0')
+    expect(first.listing()).toHaveLength(1)
+    expect(await getPackageFiles('pkg-0', '1.0.0')).toBe(first)
+    for (let i = 1; i <= 256; i++) (await getPackageFiles('pkg-' + i, '1.0.0')).listing()
+    expect(await getPackageFiles('pkg-0', '1.0.0')).not.toBe(first)
+  } finally {
+    vi.unstubAllGlobals()
+    vi.doUnmock('../../../modules/runtime/airgap/server/registry-client')
+  }
 })

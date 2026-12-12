@@ -668,3 +668,11 @@ describe('dependency-resolver', () => {
     })
   })
 })
+
+it('rejects an incomplete installation when the offline registry is saturated', async () => {
+  vi.stubGlobal('useRuntimeConfig', () => ({ public: { airgap: true } }))
+  mockAbbreviatedPackument
+    .mockResolvedValueOnce(makePackument('root', [{ version: '1.0.0', deps: { child: '^1' } }]))
+    .mockRejectedValueOnce({ statusCode: 503 })
+  await expect(resolveDependencyTree('root', '1.0.0')).rejects.toMatchObject({ statusCode: 503 })
+})

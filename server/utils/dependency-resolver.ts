@@ -15,6 +15,12 @@ export const TARGET_PLATFORM = {
   libc: 'glibc',
 }
 
+// A temporary outage must not turn into a cacheable, smaller install size.
+function propagateRegistryFailure(error: unknown) {
+  const status = (error as { statusCode?: number } | null)?.statusCode
+  if (status && status >= 500 && useRuntimeConfig().public.airgap) throw error
+}
+
 /**
  * Fetch abbreviated packument metadata for tree traversal (returns null on error).
  * Only install-relevant fields are needed here, so this uses the much smaller abbreviated
@@ -24,6 +30,7 @@ async function fetchPackument(name: string): Promise<AbbreviatedPackument | null
   try {
     return await fetchNpmPackageAbbreviated(name)
   } catch (error) {
+    propagateRegistryFailure(error)
     if (import.meta.dev) {
       // oxlint-disable-next-line no-console -- log npm registry failures for debugging
       console.warn(`[dep-resolver] Failed to fetch packument for ${name}:`, error)
@@ -184,7 +191,8 @@ export async function resolveDependencyTree(
           try {
             const libc = await fetchNpmPackageVersionLibc(name, version)
             if (libc) versionData = { ...versionData, libc }
-          } catch {
+          } catch (error) {
+            propagateRegistryFailure(error)
             // libc lookup failed: skip optional deps, keep required ones.
             if (optional) return
           }

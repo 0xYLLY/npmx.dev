@@ -42,4 +42,6 @@ A configured inventory is authoritative for search. Search and health requests c
 
 With no inventory configured, search checks candidates from the bundled public index and exact names against the configured registry. It cannot enumerate other private packages or reliably search by maintainer. Public popularity only influences ranking. A positive lookup is cached for 24 hours and a 404 for five minutes. Other errors propagate. Protect the cache directory as registry data.
 
+The v3 cache uses 65,536 shared slots per registry with at most 8 KiB each (512 MiB of data plus filesystem overhead). New answers reuse slots by name hash. A collision discards a cached answer and triggers a fresh lookup, never a match for a different name. Larger answers stay in memory only. Use a separate volume for each registry. Retire old cache directories after all replicas using them have stopped.
+
 Each fallback request checks up to 60 uncached packages and examines up to 600 candidates. The server runs at most eight registry checks concurrently per process. `total` counts confirmed packages so far. When `catalog.continuation` is present, repeat the same query with that value as the `continuation` parameter and set `from` to the number of results already consumed. Continue even after an empty batch. The search page offers **Check more packages** until the scan finishes.

@@ -165,6 +165,32 @@ describe('createAvailabilityStore', () => {
     expect(await second.get('b')).toBeUndefined()
   })
 
+  it('reuses an expired miss slot without confusing colliding names or losing other hits', async () => {
+    // Both package names hash to the b581 slot.
+    const dir = await temporaryDir()
+    let now = 0
+    const config = {
+      dir,
+      ttlMs: 1000,
+      negativeTtlMs: 100,
+      now: () => now,
+      ...registry({ 'pkg-290': null, 'pkg-413': entry('pkg-413'), 'a': entry('a') }),
+    }
+    const store = makeStore(config)
+    await store.check('a')
+    await store.check('pkg-290')
+    expect(await makeStore(config).get('pkg-413')).toBeUndefined()
+    now = 101
+    await store.check('pkg-413')
+    const restarted = makeStore(config)
+    expect(await restarted.get('pkg-290')).toBeUndefined()
+    expect(await restarted.get('pkg-413')).toMatchObject({ name: 'pkg-413' })
+    expect(await restarted.get('a')).toMatchObject({ name: 'a' })
+    expect(
+      (await readdir(dir, { recursive: true })).filter(name => name.endsWith('.json')),
+    ).toHaveLength(2)
+  })
+
   it('remembers answers, including missing packages', async () => {
     const { lookup, calls } = registry({ 'a': entry('a'), '@scope/b': null })
     const store = makeStore({ dir: await temporaryDir(), ttlMs: 1000, lookup })

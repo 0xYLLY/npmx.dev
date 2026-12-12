@@ -1,3 +1,4 @@
+import { createTaskLimiter } from '#shared/utils/async'
 import { NPM_REGISTRY_ORIGIN } from '../outbound'
 
 // Imported by the outbound plugin before it restricts global fetch to local routes.
@@ -9,7 +10,9 @@ const MAX_CONCURRENT = 16
 const MAX_IN_FLIGHT_BYTES = 128 * 1024 * 1024
 const MAX_METADATA_BYTES = 32 * 1024 * 1024
 const MAX_TARBALL_BYTES = 64 * 1024 * 1024
-let active = 0
+const runRead = createTaskLimiter(MAX_CONCURRENT, 64, () =>
+  createError({ statusCode: 503, message: 'Registry busy' }),
+)
 let inFlightBytes = 0
 
 export const INSTALL_V1 = 'application/vnd.npm.install-v1+json'
@@ -102,67 +105,64 @@ async function readRegistry(
   accept: string,
   signal?: AbortSignal | null,
 ): Promise<Response> {
-  if (active >= MAX_CONCURRENT) {
-    throw createError({ statusCode: 503, message: 'Registry busy' })
-  }
-
   const tarball = accept === 'application/octet-stream'
   const limit = tarball ? MAX_TARBALL_BYTES : MAX_METADATA_BYTES
   const timeout = AbortSignal.timeout(tarball ? 30_000 : 15_000)
-  let bytes = 0
-  active++
-  try {
-    const headers = new Headers({ accept })
-    const { registryToken } = useRuntimeConfig()
-    if (registryToken) headers.set('authorization', `Bearer ${registryToken}`)
+  // Queue time counts against the deadline, including time spent behind other searches.
+  return runRead(async () => {
+    let bytes = 0
+    try {
+      const headers = new Headers({ accept })
+      const { registryToken } = useRuntimeConfig()
+      if (registryToken) headers.set('authorization', `Bearer ${registryToken}`)
 
-    const response = await networkFetch(url, {
-      headers,
-      redirect: 'error',
-      credentials: 'omit',
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    })
-    if (!response.ok) {
-      await response.body?.cancel()
-      return new Response(null, { status: response.status >= 400 ? response.status : 502 })
-    }
-    if (!response.body) return new Response(null, { status: url.endsWith('/-/ping') ? 204 : 502 })
-
-    // Count decoded bytes as they arrive, including chunked and compressed responses.
-    if (Number(response.headers.get('content-length')) > limit) {
-      await response.body.cancel()
-      return new Response(null, { status: 413 })
-    }
-    const reader = response.body.getReader()
-    const chunks: Uint8Array[] = []
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      bytes += value.byteLength
-      inFlightBytes += value.byteLength
-      if (bytes > limit || inFlightBytes > MAX_IN_FLIGHT_BYTES) {
-        await reader.cancel()
-        return new Response(null, { status: bytes > limit ? 413 : 503 })
+      const response = await networkFetch(url, {
+        headers,
+        redirect: 'error',
+        credentials: 'omit',
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        return new Response(null, { status: response.status >= 400 ? response.status : 502 })
       }
-      chunks.push(value)
+      if (!response.body) return new Response(null, { status: url.endsWith('/-/ping') ? 204 : 502 })
+
+      // Count decoded bytes as they arrive, including chunked and compressed responses.
+      if (Number(response.headers.get('content-length')) > limit) {
+        await response.body.cancel()
+        return new Response(null, { status: 413 })
+      }
+      const reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        bytes += value.byteLength
+        inFlightBytes += value.byteLength
+        if (bytes > limit || inFlightBytes > MAX_IN_FLIGHT_BYTES) {
+          await reader.cancel()
+          return new Response(null, { status: bytes > limit ? 413 : 503 })
+        }
+        chunks.push(value)
+      }
+      // Reuse the bounded chunks without a second contiguous copy of large tarballs.
+      const body = new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk)
+          controller.close()
+        },
+      })
+      return new Response(body, {
+        headers: { 'content-type': tarball ? 'application/octet-stream' : 'application/json' },
+      })
+    } catch {
+      throw createError({
+        statusCode: timeout.aborted ? 504 : 502,
+        message: 'Registry request failed',
+      })
+    } finally {
+      inFlightBytes -= bytes
     }
-    // Reuse the bounded chunks without a second contiguous copy of large tarballs.
-    const body = new ReadableStream({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(chunk)
-        controller.close()
-      },
-    })
-    return new Response(body, {
-      headers: { 'content-type': tarball ? 'application/octet-stream' : 'application/json' },
-    })
-  } catch {
-    throw createError({
-      statusCode: timeout.aborted ? 504 : 502,
-      message: 'Registry request failed',
-    })
-  } finally {
-    active--
-    inFlightBytes -= bytes
-  }
+  })
 }

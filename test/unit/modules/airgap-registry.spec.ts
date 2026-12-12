@@ -145,10 +145,15 @@ describe('registry client', () => {
       await pending
       return new Response('{}')
     })
-    const active = Array.from({ length: 16 }, () => registryFetch(`${base}/-/ping`))
+    network.mockClear()
+    const active = Array.from({ length: 20 }, () => registryFetch(base + '/-/ping'))
+    expect(network).toHaveBeenCalledTimes(16)
+    const queued = Array.from({ length: 60 }, () => registryFetch(base + archive))
     await expect(registryFetch(base + archive)).rejects.toMatchObject({ statusCode: 503 })
     finish()
-    await Promise.all(active)
+    expect((await Promise.all(active)).every(response => response.ok)).toBe(true)
+    await Promise.all(queued)
+    expect(network).toHaveBeenCalledTimes(80)
     expect((await registryFetch(base + archive)).ok).toBe(true)
   })
 

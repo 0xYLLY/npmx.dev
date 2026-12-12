@@ -234,32 +234,6 @@ export async function extractTarball(
   return files
 }
 
-/**
- * Runs at most `concurrency` tasks at once; up to `maxQueued` more wait their
- * turn, and any beyond that are rejected.
- */
-export function createTaskLimiter(concurrency: number, maxQueued: number) {
-  let active = 0
-  const queue: (() => void)[] = []
-
-  return async function run<T>(task: () => Promise<T>): Promise<T> {
-    if (active >= concurrency) {
-      if (queue.length >= maxQueued) throw new Error('Too many tasks queued')
-      // A finishing task hands its slot over without decrementing `active`.
-      await new Promise<void>(resolve => queue.push(resolve))
-    } else {
-      active += 1
-    }
-    try {
-      return await task()
-    } finally {
-      const next = queue.shift()
-      if (next) next()
-      else active -= 1
-    }
-  }
-}
-
 /** Builds a jsDelivr-style nested file listing from flat file paths. */
 export function buildFileNodes(files: ReadonlyMap<string, Uint8Array>): JsDelivrFileNode[] {
   const root: JsDelivrFileNode = { type: 'directory', name: '', files: [] }

@@ -1,8 +1,8 @@
+import { createTaskLimiter } from '#shared/utils/async'
 import type { JsDelivrFileNode, Packument, PackumentVersion } from '#shared/types/npm-registry'
 import {
   ArchiveError,
   buildFileNodes,
-  createTaskLimiter,
   DEFAULT_ARCHIVE_LIMITS,
   extractTarball,
   verifyTarball,
@@ -17,7 +17,9 @@ export interface PackageFiles {
   listing: () => JsDelivrFileNode[]
 }
 
-/** Upper bound on unpacked package contents kept in memory. */
+// Charge for retained maps, views, path strings and the lazy directory listing,
+// even when all files are empty. Also bound the number of empty archives.
+const CACHE_MAX_PACKAGES = 256
 const CACHE_LIMIT_BYTES = 200 * 1024 * 1024
 /** Larger packages are extracted for each request instead of evicting the whole cache. */
 const CACHE_ENTRY_LIMIT_BYTES = CACHE_LIMIT_BYTES / 2
@@ -30,15 +32,18 @@ const pending = new Map<string, Promise<PackageFiles>>()
 let cachedBytes = 0
 
 function remember(key: string, entry: PackageFiles): void {
-  let bytes = 0
-  for (const file of entry.files.values()) bytes += file.length
+  let bytes = 1024 + key.length * 2
+  for (const [path, file] of entry.files) {
+    bytes += file.byteLength + 1024 + path.length * 4
+    for (const char of path) if (char === '/') bytes += 256
+  }
   if (bytes > CACHE_ENTRY_LIMIT_BYTES) return
 
   cache.set(key, { entry, bytes })
   cachedBytes += bytes
   // Map iteration order is insertion order, so the first key is the least recently used.
   for (const [oldestKey, oldest] of cache) {
-    if (cachedBytes <= CACHE_LIMIT_BYTES) break
+    if (cache.size <= CACHE_MAX_PACKAGES && cachedBytes <= CACHE_LIMIT_BYTES) break
     cache.delete(oldestKey)
     cachedBytes -= oldest.bytes
   }
