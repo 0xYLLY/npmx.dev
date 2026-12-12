@@ -1,6 +1,6 @@
 import type { Component } from 'vue'
 import { createError, getQuery } from 'h3'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { mountSuspended, mockNuxtImport, registerEndpoint } from '@nuxt/test-utils/runtime'
 
 const fetchFileContent = vi.fn()

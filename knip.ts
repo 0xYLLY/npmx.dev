@@ -15,6 +15,7 @@ const config: KnipConfig = {
         'scripts/**/*.ts',
         'test/airgap/smoke.mjs', // Invoked by deploy/airgap/smoke.sh inside the image
         'deploy/airgap/README.md',
+        'test/e2e-vercel/{playwright.config,serve}.ts',
         '{*,.github/*,app/pages/blog/**}.md',
       ],
       project: [
@@ -28,9 +29,15 @@ const config: KnipConfig = {
       msw: {
         entry: ['.storybook/.public/mockServiceWorker.js'],
       },
-      ignoreDependencies: ['@iconify-json/*', 'puppeteer', 'vite-plugin-pwa', '@vueuse/shared'],
+      ignoreDependencies: [
+        '@iconify-json/*',
+        'puppeteer',
+        'vite-plugin-pwa',
+        '@vueuse/shared',
+        '@nuxt/devtools',
+      ],
       ignoreUnresolved: ['#oauth/config'],
-      ignoreFiles: ['app/components/UserCombobox.vue', '**/*.unused.*'],
+      ignoreFiles: ['app/components/UserCombobox.vue'],
     },
     'cli': {
       project: ['src/**/*.ts!', '!src/mock-*.ts'],

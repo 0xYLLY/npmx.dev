@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vite-plus/test'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 
 it('sends one request when several components use the same analysis', async () => {

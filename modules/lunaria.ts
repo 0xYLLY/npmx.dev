@@ -3,7 +3,6 @@ import { execSync } from 'node:child_process'
 import { join } from 'node:path'
 import { existsSync, mkdirSync } from 'node:fs'
 import { isCI, isTest } from 'std-env'
-import { getEnv } from '../config/env.ts'
 import { isAirgapBuild } from './airgap'
 
 export default defineNuxtModule({
@@ -36,22 +35,11 @@ export default defineNuxtModule({
 
     if (!isCI || !existsSync(lunariaDistPath)) {
       mkdirSync(lunariaDistPath, { recursive: true })
-      nuxt.hook('nitro:build:before', async () => {
-        try {
-          execSync('node --experimental-transform-types ./lunaria/lunaria.ts', {
-            cwd: nuxt.options.rootDir,
-            stdio: 'inherit',
-          })
-        } catch (e) {
-          // Always throw in local dev.
-          // In CI, only throw if building for production.
-          const { env } = await getEnv(!isCI)
-          if (env === 'dev' || env === 'release') {
-            throw e
-          } else {
-            console.error(e)
-          }
-        }
+      nuxt.hook('nitro:build:before', () => {
+        execSync('node ./lunaria/lunaria.ts', {
+          cwd: nuxt.options.rootDir,
+          stdio: 'inherit',
+        })
       })
     }
   },

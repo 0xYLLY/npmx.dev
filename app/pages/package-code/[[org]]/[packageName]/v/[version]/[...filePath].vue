@@ -66,7 +66,8 @@ function getCodeUrl(args: {
 }
 
 // Fetch package data for version list
-const { data: pkg } = usePackage(packageName)
+const packageRequest = usePackage(packageName, null, { lazy: false, server: false })
+const { data: pkg } = packageRequest
 const { versions: commandPaletteVersions, ensureLoaded: ensureCommandPaletteVersionsLoaded } =
   useCommandPalettePackageVersions(packageName)
 
@@ -150,13 +151,20 @@ async function fetchInitialFileTree(): Promise<PackageFileTreeResponse> {
   }
 }
 
-const { data: fileTree, status: treeStatus } = await useAsyncData<PackageFileTreeResponse>(
+const treeRequest = useAsyncData<PackageFileTreeResponse>(
   `file-tree:${packageName.value}@${version.value}:${initialExpandDir ?? ''}`,
   fetchInitialFileTree,
   {
     immediate: !!version.value,
+    server: false,
   },
 )
+const { data: fileTree, status: treeStatus } = treeRequest
+
+// The page is rendered client-side only: wait for data on the first render to avoid layout shift.
+if (useNuxtApp().isHydrating) {
+  await Promise.all([packageRequest, treeRequest])
+}
 
 function setDirLoading(dirPath: string, loading: boolean) {
   const next = new Set(loadingDirs.value)
@@ -317,13 +325,13 @@ const currentNode = computed(() => {
 
 const isViewingFile = computed<boolean>(() => currentNode.value?.type === 'file')
 
-// Estimate binary file based on mime type
+// Estimate binary file based on MIME type and the detected source language
 const isBinaryFile = computed<boolean>(() => {
   if (!isViewingFile.value) return false
 
   const contentType = fileContent.value?.contentType
   if (!contentType) return false
-  return isBinaryContentType(contentType)
+  return isBinaryContentType(contentType, fileContent.value?.language)
 })
 
 const isFileTooLarge = computed<boolean>(() => {
@@ -503,26 +511,17 @@ useSeoMeta({
     }
     return `Code - ${packageName.value}@${version.value} - npmx`
   },
-  twitterTitle: () => {
-    if (filePath.value) {
-      return `${filePath.value} - ${packageName.value}@${version.value} - npmx`
-    }
-    return `Code - ${packageName.value}@${version.value} - npmx`
-  },
   description: () => `Browse source code for ${packageName.value}@${version.value}`,
   ogDescription: () => `Browse source code for ${packageName.value}@${version.value}`,
-  twitterDescription: () => `Browse source code for ${packageName.value}@${version.value}`,
 })
 
-defineOgImage(
-  'Package.takumi',
-  {
-    name: () => packageName.value,
-    version: () => version.value,
-    variant: 'code-tree',
-  },
-  { alt: () => `Source code file tree for ${packageName.value}@${version.value}` },
-)
+if (import.meta.server) {
+  defineOgImage(
+    'Package.takumi',
+    { name: () => packageName.value, version: () => version.value, variant: 'download-chart' },
+    { alt: () => `npm package ${packageName.value} download chart and stats` },
+  )
+}
 
 useCommandPaletteContextCommands(
   computed((): CommandPaletteContextCommandInput[] => {
@@ -596,15 +595,6 @@ useCommandPaletteContextCommands(
     return commands
   }),
 )
-
-onPrehydrate(el => {
-  const settingsSaved = JSON.parse(localStorage.getItem('npmx-settings') || '{}')
-  const container = el.querySelector('#code-page-container')
-
-  if (settingsSaved?.codeContainerFull === true && container) {
-    container.classList.add('container-full')
-  }
-})
 </script>
 
 <template>
@@ -627,7 +617,10 @@ onPrehydrate(el => {
     </div>
 
     <!-- Loading state -->
-    <div v-else-if="treeStatus === 'pending'" class="container py-20 text-center">
+    <div
+      v-else-if="treeStatus === 'pending'"
+      class="container py-20 text-center md:min-h-[calc(100vh-10.5rem)]"
+    >
       <div class="i-svg-spinners:ring-resize w-8 h-8 mx-auto text-fg-muted" />
       <p class="mt-4 text-fg-muted">{{ $t('code.loading_tree') }}</p>
     </div>

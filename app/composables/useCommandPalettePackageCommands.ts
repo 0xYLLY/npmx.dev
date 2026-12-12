@@ -42,10 +42,10 @@ export function useCommandPalettePackageCommands(
       const codeLink = {
         name: 'code' as const,
         params: {
-          org: org || undefined,
+          org: org || null,
           packageName: name,
           version: resolvedContext.resolvedVersion,
-          filePath: '',
+          filePath: null,
         },
       }
 
@@ -196,7 +196,9 @@ export function useCommandPalettePackageCommands(
         })
       }
 
-      return commands
+      return airgap
+        ? commands.filter(({ id }) => id !== 'package-stats' && id !== 'package-docs')
+        : commands
     }),
   )
 }

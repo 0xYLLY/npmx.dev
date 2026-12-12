@@ -2,7 +2,7 @@ import type { Packument } from '#shared/types/npm-registry'
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { getInventoryStatus, searchCatalog } from '../../../modules/runtime/airgap/server/catalog'
 
 const updatedAt = '2026-01-01T00:00:00.000Z'

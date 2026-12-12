@@ -28,7 +28,7 @@ default:
   interruptible: true
 
 .node:
-  image: node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
+  image: node:26-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255
   variables:
     PNPM_STORE_DIR: $CI_PROJECT_DIR/.pnpm-store
   cache:
@@ -37,7 +37,7 @@ default:
     paths: [.pnpm-store]
     policy: pull-push
   before_script:
-    - corepack enable
+    - npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.23.0
     - pnpm config set store-dir "$PNPM_STORE_DIR"
 
 lint:

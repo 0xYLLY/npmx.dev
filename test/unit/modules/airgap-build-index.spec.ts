@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it } from 'vite-plus/test'
 import { ValiError } from 'valibot'
 import { parseBuildIndex, publicNameIndex } from '../../../modules/runtime/airgap/build-index'
 

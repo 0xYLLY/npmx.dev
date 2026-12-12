@@ -1,6 +1,6 @@
 import * as v from 'valibot'
 import { PackageFileTreeQuerySchema } from '#shared/schemas/package'
-import { isValid as isExactVersion } from 'verkit'
+import { isExactVersion } from '#shared/utils/npm'
 
 const CACHE_CONTROL_IMMUTABLE =
   'public, max-age=0, s-maxage=31536000, stale-while-revalidate=31536000'

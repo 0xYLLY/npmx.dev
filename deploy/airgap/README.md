@@ -37,7 +37,7 @@ separate service.
 
 Use a clean checkout of the intended revision on a connected Linux amd64
 builder with Docker BuildKit. The `prepared` stage installs the frozen
-workspace, including native dependencies and Corepack's pinned pnpm.
+workspace, including native dependencies and the pinned version of pnpm.
 Only public dependencies are needed. Never put runtime credentials or
 private snapshots in the checkout. A normal `docker build -t npmx-airgap:local .`
 also runs the Nuxt compilation step with networking disabled.

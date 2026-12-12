@@ -2,7 +2,7 @@ import { getTransitiveDependencyCount } from '~/utils/npm/dependency-count'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
   advisoryStatus,
   loadAdvisorySnapshot,

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import type { H3Event } from 'h3'
 
 const { registryFetch, getInventoryStatus } = vi.hoisted(() => ({

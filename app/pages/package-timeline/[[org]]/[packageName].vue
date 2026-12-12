@@ -8,6 +8,8 @@ import type {
 } from '~~/server/api/registry/timeline/[...pkg].get'
 import type { TimelineSizeResponse } from '~~/server/api/registry/timeline/sizes/[...pkg].get'
 import type { TimelineSizeCacheValue } from '~/utils/charts'
+import { CACHE_CONTROL_PAGE_HOUR, CACHE_CONTROL_PAGE_TAG } from '#shared/utils/constants'
+import { isExactVersion } from '#shared/utils/npm'
 
 definePageMeta({
   name: 'timeline',
@@ -23,6 +25,10 @@ const packageName = computed(() =>
   route.params.org ? `${route.params.org}/${route.params.packageName}` : route.params.packageName,
 )
 const version = computed(() => route.params.version)
+
+usePageCacheControl(
+  isExactVersion(version.value) ? CACHE_CONTROL_PAGE_HOUR : CACHE_CONTROL_PAGE_TAG,
+)
 
 const { data: pkg } = usePackage(packageName, version)
 const { versions: commandPaletteVersions, ensureLoaded: ensureCommandPaletteVersionsLoaded } =
@@ -64,7 +70,7 @@ useCommandPaletteVersionCommands(commandPalettePackageContext, nextVersion =>
 function packageRoute(ver: string): RouteLocationRaw {
   return {
     name: 'package-version',
-    params: { org: route.params.org, name: route.params.packageName, version: ver },
+    params: { org: route.params.org || null, name: route.params.packageName, version: ver },
   }
 }
 
@@ -74,6 +80,10 @@ const sort = usePermalink<TimelineSort>('sort', 'semver')
 // "Stable only" filter, shared with the chart via the query string. Applied
 // server-side so pagination totals and pages already exclude pre-releases.
 const stableOnly = useTimelineStableOnly()
+
+// "Frozen history" toggle, shared with the chart via the query string. Only the
+// size metrics depend on it, not the versions list.
+const frozenHistory = useTimelineFrozenHistory()
 
 // Paginated timeline data from server, anchored on the selected version: the
 // initial page is the page-aligned slice containing it (`around=<version>`),
@@ -185,7 +195,9 @@ const SIZE_INCREASE_THRESHOLD = 0.25
 const DEP_INCREASE_THRESHOLD = 5
 const NO_LICENSE_VALUES = new Set(['', 'UNLICENSED'])
 
-const sizeCache = shallowReactive(new Map<string, TimelineSizeCacheValue>())
+const frozenSizeCache = shallowReactive(new Map<string, TimelineSizeCacheValue>())
+const liveSizeCache = shallowReactive(new Map<string, TimelineSizeCacheValue>())
+const sizeCache = computed(() => (frozenHistory.value ? frozenSizeCache : liveSizeCache))
 const sizeFetchesInFlight = ref(0)
 const sizesLoading = computed(() => sizeFetchesInFlight.value > 0)
 
@@ -198,18 +210,26 @@ async function fetchSizes(
   pkgName: string = packageName.value,
   sortOrder: TimelineSort = sort.value,
   stable: boolean = stableOnly.value,
+  frozen: boolean = frozenHistory.value,
 ) {
   sizeFetchesInFlight.value++
   try {
     const data = await $fetch<TimelineSizeResponse>(`/api/registry/timeline/sizes/${pkgName}`, {
-      query: { offset, 'limit': PAGE_SIZE, 'sort': sortOrder, 'stable-only': String(stable) },
+      query: {
+        offset,
+        'limit': PAGE_SIZE,
+        'sort': sortOrder,
+        'stable-only': String(stable),
+        'frozen-history': String(frozen),
+      },
     })
     if (pkgName !== packageName.value || sortOrder !== sort.value || stable !== stableOnly.value) {
       return
     }
 
+    const cache = frozen ? frozenSizeCache : liveSizeCache
     for (const entry of data.sizes) {
-      sizeCache.set(`${pkgName}@${entry.version}`, {
+      cache.set(`${pkgName}@${entry.version}`, {
         totalSize: entry.totalSize,
         dependencyCount: entry.dependencyCount,
         selfSize: entry.selfSize,
@@ -220,6 +240,20 @@ async function fetchSizes(
     // silently skip - size data is best-effort
   } finally {
     sizeFetchesInFlight.value--
+  }
+}
+
+// Fetch sizes for `pageCount` pages starting at `startOffset` (one request per page).
+function fetchSizesPages(
+  startOffset: number,
+  pageCount: number,
+  pkgName: string = packageName.value,
+  sortOrder: TimelineSort = sort.value,
+  stable: boolean = stableOnly.value,
+  frozen: boolean = frozenHistory.value,
+) {
+  for (let page = 0; page < pageCount; page++) {
+    fetchSizes(startOffset + page * PAGE_SIZE, pkgName, sortOrder, stable, frozen)
   }
 }
 
@@ -282,6 +316,19 @@ if (import.meta.client) {
       }
     },
   )
+
+  // Toggling frozen history does not affect the list of versions, only their sizes
+  watch(frozenHistory, () => {
+    // only re-fetch if this cache is missing some values for the currently visible timeline
+    const cache = sizeCache.value
+    const covered = timelineEntries.value.every(entry => cache.has(sizeKey(entry.version)))
+    if (covered) return
+
+    fetchSizesPages(
+      timelineOffset.value,
+      Math.max(1, Math.ceil(timelineEntries.value.length / PAGE_SIZE)),
+    )
+  })
 }
 
 const bytesFormatter = useBytesFormatter()
@@ -317,8 +364,8 @@ const versionSubEvents = computed(() => {
     }
 
     // Size changes
-    const currentSize = sizeCache.get(sizeKey(current.version))
-    const previousSize = sizeCache.get(sizeKey(previous.version))
+    const currentSize = sizeCache.value.get(sizeKey(current.version))
+    const previousSize = sizeCache.value.get(sizeKey(previous.version))
     if (currentSize && previousSize) {
       const sizeRatio =
         previousSize.totalSize > 0

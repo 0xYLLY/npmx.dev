@@ -1,6 +1,6 @@
 interface DownloadablePackageVersion {
   version: string
-  dist: {
+  dist?: {
     tarball?: string | null
   }
 }
@@ -45,7 +45,7 @@ export async function downloadPackageTarball(
   version: DownloadablePackageVersion,
   { airgap = false }: PackageDownloadOptions = {},
 ): Promise<boolean> {
-  if (!version.dist.tarball) return false
+  if (!version.dist?.tarball) return false
   const tarballUrl = airgap
     ? packageDownloadPath(packageName, version.version)
     : version.dist.tarball

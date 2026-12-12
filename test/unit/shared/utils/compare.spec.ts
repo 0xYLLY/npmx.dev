@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 import {
   getPackageDisplayInfo,
   getUniqueBasePackages,
@@ -10,14 +10,7 @@ import {
 
 describe('shouldHideFacetInVersionComparison', () => {
   it('hides package-level facets', () => {
-    for (const facet of [
-      'downloads',
-      'githubStars',
-      'githubForks',
-      'githubIssues',
-      'totalLikes',
-      'createdAt',
-    ]) {
+    for (const facet of ['downloads', 'stars', 'forks', 'issues', 'totalLikes', 'createdAt']) {
       expect(shouldHideFacetInVersionComparison(facet)).toBe(true)
     }
   })
@@ -76,7 +69,7 @@ describe('getPackageDisplayInfo', () => {
 
 describe('isFacetVisible', () => {
   it('shows every facet in a connected comparison of different packages', () => {
-    for (const facet of ['downloads', 'vulnerabilities', 'githubStars', 'createdAt', 'license']) {
+    for (const facet of ['downloads', 'vulnerabilities', 'stars', 'createdAt', 'license']) {
       expect(isFacetVisible(facet, {})).toBe(true)
     }
   })
@@ -86,9 +79,9 @@ describe('isFacetVisible', () => {
       'downloads',
       'vulnerabilities',
       'totalLikes',
-      'githubStars',
-      'githubForks',
-      'githubIssues',
+      'stars',
+      'forks',
+      'issues',
     ]) {
       expect(isFacetVisible(facet, { airgap: true })).toBe(false)
     }

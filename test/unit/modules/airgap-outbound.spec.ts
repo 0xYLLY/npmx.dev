@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { resolveOutbound } from '../../../modules/runtime/airgap/outbound'
 
 const origin = 'https://app.example:8443'

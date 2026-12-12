@@ -1,12 +1,14 @@
 import { NO_DEPENDENCY_ID } from '#shared/utils/compare'
+import { repoApiPath } from '#shared/utils/repo-api'
 import { parsePackageSpec } from '#shared/utils/parse-package-param'
 import { getDependencyCount } from '~/utils/npm/dependency-count'
+import { getRepoMeta } from '#shared/utils/repository-meta'
 
 /**
  * Special display values for the "no dependency" column.
  * These are explicit markers that get special rendering treatment.
  */
-export const NoDependencyDisplay = {
+const NoDependencyDisplay = {
   /** Display as "–" (en-dash) */
   DASH: '__display_dash__',
   /** Display as "Up to you!" with good status */
@@ -48,7 +50,7 @@ export interface PackageComparisonData {
     createdAt?: string
     engines?: { node?: string; npm?: string }
     deprecated?: string
-    github?: {
+    repo?: {
       stars?: number
       forks?: number
       issues?: number
@@ -72,6 +74,7 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
   const compactNumberFormatter = useCompactNumberFormatter()
   const bytesFormatter = useBytesFormatter()
   const packages = computed(() => toValue(packageNames))
+  const cachedFetch = useCachedFetch()
 
   // Downloads, vulnerabilities, likes, and GitHub data come from public services
   // that air-gapped builds can't reach, so they are not requested there.
@@ -151,8 +154,7 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
 
             // Fetch fast additional data in parallel (optional - failures are ok)
             const repoInfo = parseRepositoryInfo(pkg.repository)
-            const isGitHub = repoInfo?.provider === 'github'
-            const [downloads, analysis, vulns, likes, ghRepo, ghIssues] = await Promise.all([
+            const [downloads, analysis, vulns, likes, repoMeta, repoIssues] = await Promise.all([
               // Download counts are per-package, not per-version.
               fetchPublic(() =>
                 $fetch<{ downloads: number }>(
@@ -168,21 +170,16 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
                 ),
               ),
               fetchPublic(() =>
-                $fetch<PackageLikes>(`/api/social/likes/${encodePackageName(name)}`),
+                $fetch<PublicPackageLikes>(`/api/social/likes/${encodePackageName(name)}`),
               ),
-              isGitHub
-                ? fetchPublic(() =>
-                    $fetch<{ repo: { stars?: number; forks?: number } }>(
-                      `https://ungh.cc/repos/${repoInfo.owner}/${repoInfo.repo}`,
-                    ),
-                  )
+              !airgap && repoInfo
+                ? getRepoMeta(cachedFetch, repoInfo).catch(() => null)
                 : Promise.resolve(null),
-              isGitHub
-                ? fetchPublic(() =>
-                    $fetch<{ issues: number | null }>(
-                      `/api/github/issues/${repoInfo.owner}/${repoInfo.repo}`,
-                    ).then(res => (typeof res?.issues === 'number' ? res.issues : null)),
-                  )
+              // Radicle refs have no owner, and the route takes one as a path segment.
+              !airgap && repoInfo?.owner
+                ? $fetch<{ issues: number | null }>(repoApiPath(repoInfo, 'issues'))
+                    .then(res => (typeof res?.issues === 'number' ? res.issues : null))
+                    .catch(() => null)
                 : Promise.resolve(null),
             ])
             const packageSize = versionData.dist?.unpackedSize
@@ -224,10 +221,10 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
                 createdAt: pkg.time?.created,
                 engines: analysis?.engines,
                 deprecated: versionData.deprecated,
-                github: {
-                  stars: typeof ghRepo?.repo?.stars === 'number' ? ghRepo.repo.stars : undefined,
-                  forks: typeof ghRepo?.repo?.forks === 'number' ? ghRepo.repo.forks : undefined,
-                  issues: ghIssues ?? undefined,
+                repo: {
+                  stars: repoMeta?.stars,
+                  forks: repoMeta?.forks,
+                  issues: repoIssues ?? undefined,
                 },
               },
               isBinaryOnly: isBinary,
@@ -609,8 +606,8 @@ function computeFacetValue(
         status: totalDepCount > 50 ? 'warning' : 'neutral',
       }
     }
-    case 'githubStars': {
-      const stars = data.metadata?.github?.stars
+    case 'stars': {
+      const stars = data.metadata?.repo?.stars
       if (stars == null) return null
       return {
         raw: stars,
@@ -618,8 +615,8 @@ function computeFacetValue(
         status: 'neutral',
       }
     }
-    case 'githubForks': {
-      const forks = data.metadata?.github?.forks
+    case 'forks': {
+      const forks = data.metadata?.repo?.forks
       if (forks == null) return null
       return {
         raw: forks,
@@ -627,8 +624,8 @@ function computeFacetValue(
         status: 'neutral',
       }
     }
-    case 'githubIssues': {
-      const issues = data.metadata?.github?.issues
+    case 'issues': {
+      const issues = data.metadata?.repo?.issues
       if (issues == null) return null
       return {
         raw: issues,

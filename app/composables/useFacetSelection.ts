@@ -8,6 +8,13 @@ export interface FacetInfoWithLabels extends Omit<FacetInfo, 'id'> {
   formatter?: (value: number) => string
 }
 
+/** Facet ids that links shared before the facets became forge-agnostic still carry. */
+const LEGACY_FACET_IDS: Record<string, ComparisonFacet> = {
+  githubStars: 'stars',
+  githubForks: 'forks',
+  githubIssues: 'issues',
+}
+
 // Get facets in a category (excluding coming soon)
 function getFacetsInCategory(category: string): ComparisonFacet[] {
   return ALL_FACETS.filter(f => {
@@ -140,23 +147,23 @@ export function useFacetSelection(queryParam = 'facets', options: FacetSelection
         chartable: false,
         chartable_scatter: false,
       },
-      githubStars: {
-        label: t(`compare.facets.items.githubStars.label`),
-        description: t(`compare.facets.items.githubStars.description`),
+      stars: {
+        label: t(`compare.facets.items.stars.label`),
+        description: t(`compare.facets.items.stars.description`),
         chartable: true,
         chartable_scatter: true,
         formatter: v => compactNumberFormatter.value.format(v),
       },
-      githubForks: {
-        label: t(`compare.facets.items.githubForks.label`),
-        description: t(`compare.facets.items.githubForks.description`),
+      forks: {
+        label: t(`compare.facets.items.forks.label`),
+        description: t(`compare.facets.items.forks.description`),
         chartable: true,
         chartable_scatter: true,
         formatter: v => compactNumberFormatter.value.format(v),
       },
-      githubIssues: {
-        label: t(`compare.facets.items.githubIssues.label`),
-        description: t(`compare.facets.items.githubIssues.description`),
+      issues: {
+        label: t(`compare.facets.items.issues.label`),
+        description: t(`compare.facets.items.issues.description`),
         chartable: true,
         chartable_scatter: true,
         formatter: v => compactNumberFormatter.value.format(v),
@@ -196,7 +203,10 @@ export function useFacetSelection(queryParam = 'facets', options: FacetSelection
       // Parse comma-separated facets and filter valid, non-comingSoon ones
       const parsed = facetsParam.value
         .split(',')
-        .map(f => f.trim())
+        .map(facetId => {
+          const id = facetId.trim()
+          return LEGACY_FACET_IDS[id] ?? id
+        })
         .filter(
           (f): f is ComparisonFacet =>
             availableFacets.value.includes(f as ComparisonFacet) &&

@@ -1,6 +1,6 @@
 import { getQuery } from 'h3'
 import { RouterLink } from 'vue-router'
-import { expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vite-plus/test'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { PackageList } from '#components'
 import SearchPage from '~/pages/search.vue'

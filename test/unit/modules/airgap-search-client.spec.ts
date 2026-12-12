@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vite-plus/test'
 import { computed, readonly, shallowRef, toValue, watch } from 'vue'
 import { emptySearchResponse } from '../../../app/composables/npm/search-utils'
 import { useNpmSearch } from '../../../app/composables/npm/useNpmSearch'

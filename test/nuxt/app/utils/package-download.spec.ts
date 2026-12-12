@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { downloadPackageTarball, packageDownloadPath } from '~/utils/package-download'
 
 describe('downloadPackageTarball', () => {
@@ -171,6 +171,10 @@ describe('downloadPackageTarball', () => {
     expect(packageDownloadPath('@scope/pkg', '1.0.0+build')).toBe(
       '/_download/%40scope/pkg/v/1.0.0%2Bbuild',
     )
+  })
+
+  it('skips a sparse manifest without distribution metadata', async () => {
+    expect(await downloadPackageTarball('pkg', { version: '1.0.0' }, { airgap: true })).toBe(false)
   })
 
   it('returns early when the version has no tarball URL', async () => {

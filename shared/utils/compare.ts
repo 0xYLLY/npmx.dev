@@ -6,9 +6,9 @@ export const NO_DEPENDENCY_ID = '__no_dependency__'
 
 const VERSION_COMPARISON_EXCLUDED_FACETS = [
   'downloads',
-  'githubStars',
-  'githubForks',
-  'githubIssues',
+  'stars',
+  'forks',
+  'issues',
   'totalLikes',
   'createdAt',
 ] as const
@@ -22,9 +22,9 @@ const AIRGAP_UNAVAILABLE_FACETS = [
   'downloads',
   'vulnerabilities',
   'totalLikes',
-  'githubStars',
-  'githubForks',
-  'githubIssues',
+  'stars',
+  'forks',
+  'issues',
 ] as const
 
 export interface FacetVisibility {

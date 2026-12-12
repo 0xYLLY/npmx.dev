@@ -1,7 +1,7 @@
 import { createTaskLimiter } from '#shared/utils/async'
 import { createHash, randomBytes } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import {
   ArchiveError,
   buildFileNodes,

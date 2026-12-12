@@ -1,3 +1,4 @@
+import { getVersions } from 'fast-npm-meta'
 import { findMaxSatisfying } from 'verkit'
 
 export const fetchNpmPackage = defineCachedFunction(
@@ -40,6 +41,24 @@ export const fetchNpmPackageAbbreviated = defineCachedFunction(
 )
 
 /**
+ * Fetch a package's versions, dist-tags and per-version publish times from fast-npm-meta.
+ * The abbreviated packument has no `time`, and the full packument can be megabytes, so
+ * this is the lightweight source for anything that needs publish dates.
+ */
+export const fetchNpmPackageVersionsMeta = defineCachedFunction(
+  async (name: string) => {
+    const { versions, time, distTags } = await getVersions(name)
+    return { versions, time, distTags }
+  },
+  {
+    maxAge: CACHE_MAX_AGE_FIVE_MINUTES,
+    swr: true,
+    name: 'npm-package-versions-meta',
+    getKey: (name: string) => name,
+  },
+)
+
+/**
  * The registry omits `libc` from abbreviated metadata, so read it from a single version's
  * manifest (small). Only needed for platform-restricted versions — e.g. to tell glibc and
  * musl builds of the same os/cpu apart.
@@ -62,7 +81,7 @@ export const fetchNpmPackageVersionLibc = defineCachedFunction(
 
 /**
  * Get the latest version of a package using fast-npm-meta API.
- * Falls back to the abbreviated packument if fast-npm-meta fails.
+ * Falls back to full packument if fast-npm-meta fails.
  *
  * @param name Package name
  * @returns Latest version string or null if not found
@@ -87,7 +106,7 @@ export async function fetchLatestVersionWithFallback(name: string): Promise<stri
  * By default, excludes prerelease versions unless the constraint explicitly
  * includes a prerelease tag (e.g., "^1.0.0-beta").
  */
-export async function resolveVersionConstraint(
+async function resolveVersionConstraint(
   packageName: string,
   constraint: string,
 ): Promise<string | null> {
