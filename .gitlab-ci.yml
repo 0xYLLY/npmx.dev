@@ -28,7 +28,7 @@ default:
   interruptible: true
 
 .node:
-  image: node:24
+  image: node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
   variables:
     PNPM_STORE_DIR: $CI_PROJECT_DIR/.pnpm-store
   cache:
@@ -68,9 +68,10 @@ types:
 
 docker-image:
   stage: image
-  image: docker:28
+  image: docker:28@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
   services:
-    - docker:28-dind
+    - name: docker:28-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
+      alias: docker
   variables:
     DOCKER_TLS_CERTDIR: /certs
   rules:
@@ -89,8 +90,7 @@ docker-image:
         TAGS: $CI_COMMIT_TAG
   script:
     - docker build --tag "npmx-airgap:$CI_COMMIT_SHORT_SHA" --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" .
-    - docker save "npmx-airgap:$CI_COMMIT_SHORT_SHA" | gzip > "npmx-airgap-$CI_COMMIT_SHORT_SHA.tar.gz"
-    - ls -lh "npmx-airgap-$CI_COMMIT_SHORT_SHA.tar.gz"
+    - sh deploy/airgap/export.sh "$CI_COMMIT_SHORT_SHA" "$CI_COMMIT_SHA"
     - |
       if [ "$PUSH" = "true" ]; then
         echo "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
@@ -103,4 +103,6 @@ docker-image:
     name: npmx-airgap-$CI_COMMIT_SHORT_SHA
     paths:
       - npmx-airgap-$CI_COMMIT_SHORT_SHA.tar.gz
+      - manifest.json
+      - SHA256SUMS
     expire_in: 2 weeks

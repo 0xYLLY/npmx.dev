@@ -1,29 +1,28 @@
-# Air-gapped npmx image. Build it where the internet is reachable; the resulting
-# image needs only the private npm registry at runtime.
-#
-#   docker build -t npmx-airgap .
-#   docker run -p 3000:3000 \
-#     -e NUXT_REGISTRY_URL=https://<registry-host>/artifactory/api/npm/npm \
-#     -e NUXT_SESSION_PASSWORD=<random> -e NUXT_IMAGE_PROXY_SECRET=<random> \
-#     npmx-airgap
+# Build with the default Docker BuildKit driver. See deploy/airgap/README.md
+# for preparing and transporting the two inputs for a disconnected build.
+ARG BUILDER=prepared
+ARG RUNTIME=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
-# The full image provides git (called by the build scripts) and the Python and
-# C++ toolchain that native dependencies such as better-sqlite3 compile with.
-FROM node:24 AS build
-RUN corepack enable
+# Only this stage needs access to public dependency registries. Keep the
+# compiler, source and Corepack cache together for offline builds.
+FROM node:24-bookworm@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624 AS prepared
 WORKDIR /app
+ENV NPMX_AIRGAP=true NPMX_AIRGAP_OFFLINE=true NUXT_TELEMETRY_DISABLED=1
+RUN corepack enable && printf '%s\n' '@jsr:registry=https://npm.jsr.io' > .npmrc
 COPY . .
 RUN pnpm install --frozen-lockfile
-ENV NPMX_AIRGAP=true
-RUN pnpm run build
 
-FROM node:24-slim
+FROM ${BUILDER} AS build
+ARG NPMX_AIRGAP_INDEX
+ENV COREPACK_ENABLE_NETWORK=0 NODE_OPTIONS=--max-old-space-size=6144
+RUN --network=none pnpm run build
+
+FROM ${RUNTIME}
 WORKDIR /app
 COPY --from=build /app/.output ./.output
-# OpenShift runs containers with an arbitrary UID in the root group, so the
-# on-disk cache directory must be group-writable.
-RUN mkdir -p .cache && chgrp -R 0 /app && chmod -R g=u /app
+# OpenShift assigns an arbitrary UID in group 0. Only the cache needs writes.
+RUN --network=none mkdir -p .cache && chmod 0770 .cache
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
-USER 1001
+USER 1001:0
 EXPOSE 3000
 CMD ["node", ".output/server/index.mjs"]
