@@ -1,0 +1,168 @@
+import { NPM_REGISTRY_ORIGIN } from '../outbound'
+
+// Imported by the outbound plugin before it restricts global fetch to local routes.
+// Keep the network transport private and construct every destination here.
+const networkFetch = globalThis.fetch
+const UNSAFE_URL = /[?#\\\s]|%(?:25|2e|5c)|\/\.{1,2}(?:\/|$)/i
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+const MAX_CONCURRENT = 16
+const MAX_IN_FLIGHT_BYTES = 128 * 1024 * 1024
+const MAX_METADATA_BYTES = 32 * 1024 * 1024
+const MAX_TARBALL_BYTES = 64 * 1024 * 1024
+let active = 0
+let inFlightBytes = 0
+
+export const INSTALL_V1 = 'application/vnd.npm.install-v1+json'
+
+export function registryBaseUrl(): string {
+  const { registryUrl } = useRuntimeConfig()
+  const base = URL.parse(registryUrl)
+  if (
+    !base ||
+    (base.protocol !== 'https:' && !(base.protocol === 'http:' && LOOPBACK.has(base.hostname))) ||
+    base.hostname.replace(/\.$/, '') === 'registry.npmjs.org' ||
+    base.username ||
+    base.password ||
+    UNSAFE_URL.test(registryUrl) ||
+    /%2f/i.test(registryUrl)
+  ) {
+    throw new Error('Set NUXT_REGISTRY_URL to a private registry URL without credentials')
+  }
+  return base.href.replace(/\/$/, '')
+}
+
+interface PackageRequest {
+  name: string
+  specifier?: string
+  tarball?: string
+}
+
+/** Decode once, then rebuild from safe components. Encoded scoped names are common. */
+export function parsePackagePath(path: string): PackageRequest | null {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(path)
+  } catch {
+    return null
+  }
+  const match =
+    /^\/((?:@[a-z\d][\w.-]*\/)?[a-z\d][\w.-]*)(?:\/(?:-\/([\w+.-]+\.tgz)|([\w~^+.-]+)))?$/i.exec(
+      decoded,
+    )
+  if (!match) return null
+  const [, name, tarball, specifier] = match
+  if (!name || name.length > 214 || specifier === '-' || specifier === '.' || specifier === '..') {
+    return null
+  }
+  if (tarball && !tarball.startsWith(`${name.split('/').at(-1)}-`)) return null
+  return { name, tarball, specifier }
+}
+
+function registryTarget(url: string) {
+  const base = registryBaseUrl()
+  const parsed = URL.parse(url)
+  if (!parsed || parsed.username || parsed.password || UNSAFE_URL.test(url)) return null
+
+  const prefix = parsed.origin === NPM_REGISTRY_ORIGIN ? NPM_REGISTRY_ORIGIN : base
+  if (!parsed.href.startsWith(`${prefix}/`)) return null
+  const path = parsed.href.slice(prefix.length)
+  if (path === '/-/ping') return { url: base + path, tarball: false }
+
+  const pkg = parsePackagePath(path)
+  if (!pkg?.tarball) return null
+  return { url: `${base}/${pkg.name}/-/${pkg.tarball}`, tarball: true }
+}
+
+/** Tarball URLs come from untrusted manifests. Only accept tarballs and the health probe. */
+export async function registryFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const target = registryTarget(url)
+  if (!target || (init.method && init.method.toUpperCase() !== 'GET') || init.body != null) {
+    throw createError({ statusCode: 400, message: 'Unsupported registry request' })
+  }
+  return readRegistry(
+    target.url,
+    target.tarball ? 'application/octet-stream' : 'application/json',
+    init.signal,
+  )
+}
+
+export async function registryMetadata(name: string, abbreviated: boolean): Promise<Response> {
+  if (parsePackagePath(`/${name}`)?.name !== name) {
+    throw createError({ statusCode: 404, message: 'Invalid package name' })
+  }
+  return readRegistry(
+    `${registryBaseUrl()}/${encodePackageName(name)}`,
+    abbreviated ? INSTALL_V1 : 'application/json',
+  )
+}
+
+/** Caller headers, upstream errors and redirects stay private. */
+async function readRegistry(
+  url: string,
+  accept: string,
+  signal?: AbortSignal | null,
+): Promise<Response> {
+  if (active >= MAX_CONCURRENT) {
+    throw createError({ statusCode: 503, message: 'Registry busy' })
+  }
+
+  const tarball = accept === 'application/octet-stream'
+  const limit = tarball ? MAX_TARBALL_BYTES : MAX_METADATA_BYTES
+  const timeout = AbortSignal.timeout(tarball ? 30_000 : 15_000)
+  let bytes = 0
+  active++
+  try {
+    const headers = new Headers({ accept })
+    const { registryToken } = useRuntimeConfig()
+    if (registryToken) headers.set('authorization', `Bearer ${registryToken}`)
+
+    const response = await networkFetch(url, {
+      headers,
+      redirect: 'error',
+      credentials: 'omit',
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return new Response(null, { status: response.status >= 400 ? response.status : 502 })
+    }
+    if (!response.body) return new Response(null, { status: url.endsWith('/-/ping') ? 204 : 502 })
+
+    // Count decoded bytes as they arrive, including chunked and compressed responses.
+    if (Number(response.headers.get('content-length')) > limit) {
+      await response.body.cancel()
+      return new Response(null, { status: 413 })
+    }
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      inFlightBytes += value.byteLength
+      if (bytes > limit || inFlightBytes > MAX_IN_FLIGHT_BYTES) {
+        await reader.cancel()
+        return new Response(null, { status: bytes > limit ? 413 : 503 })
+      }
+      chunks.push(value)
+    }
+    // Reuse the bounded chunks without a second contiguous copy of large tarballs.
+    const body = new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk)
+        controller.close()
+      },
+    })
+    return new Response(body, {
+      headers: { 'content-type': tarball ? 'application/octet-stream' : 'application/json' },
+    })
+  } catch {
+    throw createError({
+      statusCode: timeout.aborted ? 504 : 502,
+      message: 'Registry request failed',
+    })
+  } finally {
+    active--
+    inFlightBytes -= bytes
+  }
+}

@@ -1,39 +1,24 @@
-import {
-  blockedRequestError,
-  FAST_NPM_META_HOST,
-  NPM_REGISTRY_HOST,
-  REGISTRY_PROXY_PATH,
-  resolveOutbound,
-  VERSION_META_PATH,
-} from '../outbound'
+import { blockedRequestError, resolveOutbound } from '../outbound'
 
-/**
- * Routes the browser's registry and fast-npm-meta requests through npmx's own
- * server, and fails requests to any other external host immediately.
- */
 export default defineNuxtPlugin({
   name: 'airgap-outbound-fetch',
   enforce: 'pre',
   setup() {
-    const rules = {
-      allowedHosts: [window.location.host],
-      rewrites: {
-        [NPM_REGISTRY_HOST]: REGISTRY_PROXY_PATH,
-        [FAST_NPM_META_HOST]: VERSION_META_PATH,
-      },
-    }
     const originalFetch = window.fetch.bind(window)
+    const { origin } = window.location
 
-    window.fetch = (input, init) => {
+    window.fetch = async (input, init) => {
       const url = input instanceof Request ? input.url : String(input)
-      const target = resolveOutbound(url, rules)
+      const target = resolveOutbound(url, origin)
+      if (target.kind === 'block') throw blockedRequestError()
 
-      if (target.kind === 'block') return Promise.reject(blockedRequestError(target.host))
-      if (target.kind === 'pass') return originalFetch(input, init)
-      return originalFetch(
-        input instanceof Request ? new Request(target.url, input) : target.url,
-        init,
+      // Resolve against our own origin even if the document has an external <base>.
+      const destination = new URL(
+        target.kind === 'rewrite' ? target.url : url,
+        window.location.href,
       )
+      const request = input instanceof Request ? new Request(destination, input) : destination
+      return originalFetch(request, { ...init, redirect: 'error' })
     }
   },
 })
