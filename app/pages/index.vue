@@ -2,6 +2,8 @@
 import { SHOWCASED_FRAMEWORKS } from '~/utils/frameworks'
 
 const { model: searchQuery, startSearch } = useGlobalSearch()
+// The "get involved" links lead to public sites, unreachable when air-gapped
+const { airgap } = useRuntimeConfig().public
 const isSearchFocused = shallowRef(false)
 
 async function search() {
@@ -108,7 +110,7 @@ defineOgImage('Splash.takumi', {}, { alt: () => $t('seo.home.description') })
       </nav>
     </section>
 
-    <section class="border-t border-border py-24 bg-bg-subtle/10">
+    <section v-if="!airgap" class="border-t border-border py-24 bg-bg-subtle/10">
       <div class="container max-w-3xl mx-auto">
         <CallToAction />
       </div>

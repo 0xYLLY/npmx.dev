@@ -669,6 +669,9 @@
         },
         "tap_to_search": {
           "type": "string"
+        },
+        "registry_health": {
+          "type": "string"
         }
       },
       "additionalProperties": false

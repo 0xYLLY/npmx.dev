@@ -287,7 +287,8 @@ useShortcuts({
           :tabindex="showScrollToTop ? 0 : -1"
         />
         <div class="flex-inline items-center flex-nowrap gap-1 font-mono text-fg-muted">
-          <template v-if="displayVersion && hasProvenance(displayVersion)">
+          <!-- Air-gapped package pages omit the provenance section this links to -->
+          <template v-if="!airgap && displayVersion && hasProvenance(displayVersion)">
             <TooltipApp
               :text="
                 provenanceData && provenanceStatus !== 'pending'

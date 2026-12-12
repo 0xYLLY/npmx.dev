@@ -291,34 +291,38 @@ useSeoMeta({
               </ClientOnly>
             </div>
 
-            <!-- Translation helper for non-source locales -->
-            <template v-if="currentLocaleStatus && !isSourceLocale">
-              <div class="border-t border-border pt-4">
-                <SettingsTranslationHelper :status="currentLocaleStatus" />
+            <!-- Translation links lead to public sites, and air-gapped builds have no
+                 translation status -->
+            <template v-if="!airgap">
+              <!-- Translation helper for non-source locales -->
+              <template v-if="currentLocaleStatus && !isSourceLocale">
+                <div class="border-t border-border pt-4">
+                  <SettingsTranslationHelper :status="currentLocaleStatus" />
+                </div>
+              </template>
+
+              <!-- Simple help link for source locale -->
+              <template v-else>
+                <a
+                  href="https://github.com/npmx-dev/npmx.dev/tree/main/i18n/locales"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg transition-colors duration-200 focus-visible:outline-accent/70 rounded"
+                >
+                  <span class="i-simple-icons:github w-4 h-4" aria-hidden="true" />
+                  {{ $t('settings.help_translate') }}
+                </a>
+              </template>
+              <div>
+                <LinkBase
+                  :to="{ name: 'translation-status' }"
+                  class="font-sans text-fg-muted text-sm"
+                >
+                  <span class="i-lucide:languages w-4 h-4" aria-hidden="true" />
+                  {{ $t('settings.translation_status') }}
+                </LinkBase>
               </div>
             </template>
-
-            <!-- Simple help link for source locale -->
-            <template v-else>
-              <a
-                href="https://github.com/npmx-dev/npmx.dev/tree/main/i18n/locales"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg transition-colors duration-200 focus-visible:outline-accent/70 rounded"
-              >
-                <span class="i-simple-icons:github w-4 h-4" aria-hidden="true" />
-                {{ $t('settings.help_translate') }}
-              </a>
-            </template>
-            <div>
-              <LinkBase
-                :to="{ name: 'translation-status' }"
-                class="font-sans text-fg-muted text-sm"
-              >
-                <span class="i-lucide:languages w-4 h-4" aria-hidden="true" />
-                {{ $t('settings.translation_status') }}
-              </LinkBase>
-            </div>
           </div>
         </section>
 

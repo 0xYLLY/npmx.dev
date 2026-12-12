@@ -18,6 +18,10 @@ withDefaults(
 
 const { isConnected, npmUser } = useConnector()
 
+// Air-gapped builds link to the registry health dashboard and drop sign-in and
+// links to public sites
+const { airgap } = useRuntimeConfig().public
+
 const { packageName } = usePackageRoute()
 
 const compareTarget = computed(() =>
@@ -36,6 +40,18 @@ const desktopLinks = computed<NavigationConfig>(() => [
     external: false,
     iconClass: 'i-lucide:git-compare',
   },
+  ...(airgap
+    ? [
+        {
+          name: 'Registry health',
+          label: $t('nav.registry_health'),
+          to: { path: '/airgap' },
+          type: 'link' as const,
+          external: false,
+          iconClass: 'i-lucide:activity',
+        },
+      ]
+    : []),
   {
     name: 'Settings',
     label: $t('nav.settings'),
@@ -46,6 +62,59 @@ const desktopLinks = computed<NavigationConfig>(() => [
     iconClass: 'i-lucide:settings',
   },
 ])
+
+const externalLinks = computed<NavigationConfigWithGroups>(() =>
+  airgap
+    ? []
+    : [
+        {
+          type: 'separator',
+        },
+        {
+          name: 'External Links',
+          type: 'group',
+          label: $t('nav.links'),
+          items: [
+            {
+              name: 'Docs',
+              label: $t('footer.docs'),
+              href: NPMX_DOCS_SITE,
+              target: '_blank',
+              type: 'link',
+              external: true,
+              iconClass: 'i-lucide:file-text',
+            },
+            {
+              name: 'Source',
+              label: $t('footer.source'),
+              href: 'https://repo.npmx.dev',
+              target: '_blank',
+              type: 'link',
+              external: true,
+              iconClass: 'i-simple-icons:github',
+            },
+            {
+              name: 'Social',
+              label: $t('footer.social'),
+              href: 'https://social.npmx.dev',
+              target: '_blank',
+              type: 'link',
+              external: true,
+              iconClass: 'i-simple-icons:bluesky',
+            },
+            {
+              name: 'Chat',
+              label: discord.value.label,
+              href: discord.value.url,
+              target: '_blank',
+              type: 'link',
+              external: true,
+              iconClass: 'i-lucide:message-circle',
+            },
+          ],
+        },
+      ],
+)
 
 const mobileLinks = computed<NavigationConfigWithGroups>(() => [
   {
@@ -118,52 +187,7 @@ const mobileLinks = computed<NavigationConfigWithGroups>(() => [
       },
     ],
   },
-  {
-    type: 'separator',
-  },
-  {
-    name: 'External Links',
-    type: 'group',
-    label: $t('nav.links'),
-    items: [
-      {
-        name: 'Docs',
-        label: $t('footer.docs'),
-        href: NPMX_DOCS_SITE,
-        target: '_blank',
-        type: 'link',
-        external: true,
-        iconClass: 'i-lucide:file-text',
-      },
-      {
-        name: 'Source',
-        label: $t('footer.source'),
-        href: 'https://repo.npmx.dev',
-        target: '_blank',
-        type: 'link',
-        external: true,
-        iconClass: 'i-simple-icons:github',
-      },
-      {
-        name: 'Social',
-        label: $t('footer.social'),
-        href: 'https://social.npmx.dev',
-        target: '_blank',
-        type: 'link',
-        external: true,
-        iconClass: 'i-simple-icons:bluesky',
-      },
-      {
-        name: 'Chat',
-        label: discord.value.label,
-        href: discord.value.url,
-        target: '_blank',
-        type: 'link',
-        external: true,
-        iconClass: 'i-lucide:message-circle',
-      },
-    ],
-  },
+  ...externalLinks.value,
 ])
 
 const showFullSearch = shallowRef(false)
@@ -337,7 +361,7 @@ useShortcuts({
           {{ link.label }}
         </LinkBase>
 
-        <HeaderAccountMenu />
+        <HeaderAccountMenu v-if="!airgap" />
       </div>
 
       <!-- Mobile: Search button (expands search) -->

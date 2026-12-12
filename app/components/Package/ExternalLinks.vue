@@ -10,6 +10,8 @@ const displayVersion = computed(() => props.pkg?.requestedVersion ?? null)
 const { repositoryUrl } = useRepositoryUrl(displayVersion)
 const { meta: repoMeta, repoRef, stars, forks, forksLink, repoLink } = useRepoMeta(repositoryUrl)
 const compactNumberFormatter = useCompactNumberFormatter()
+// socket.dev and npmjs.com are public sites, unreachable when air-gapped
+const { airgap } = useRuntimeConfig().public
 
 const homepageUrl = computed(() => {
   const homepage = displayVersion.value?.homepage
@@ -99,23 +101,26 @@ useCommandPaletteContextCommands(
       })
     }
 
-    commands.push({
-      id: 'package-link-socket.dev',
-      group: 'links',
-      label: 'socket.dev',
-      keywords: [...packageKeywords, 'socket.dev'],
-      iconClass: 'i-simple-icons:socket',
-      href: `https://socket.dev/npm/package/${props.pkg.name}`,
-    })
-
-    commands.push({
-      id: 'package-link-npm',
-      group: 'links',
-      label: 'npm',
-      keywords: [...packageKeywords, $t('common.view_on.npm')],
-      iconClass: 'i-simple-icons:npm',
-      href: `https://www.npmjs.com/package/${props.pkg.name}`,
-    })
+    if (!airgap) {
+      commands.push(
+        {
+          id: 'package-link-socket.dev',
+          group: 'links',
+          label: 'socket.dev',
+          keywords: [...packageKeywords, 'socket.dev'],
+          iconClass: 'i-simple-icons:socket',
+          href: `https://socket.dev/npm/package/${props.pkg.name}`,
+        },
+        {
+          id: 'package-link-npm',
+          group: 'links',
+          label: 'npm',
+          keywords: [...packageKeywords, $t('common.view_on.npm')],
+          iconClass: 'i-simple-icons:npm',
+          href: `https://www.npmjs.com/package/${props.pkg.name}`,
+        },
+      )
+    }
 
     if (props.jsrInfo?.exists && props.jsrInfo.url) {
       commands.push({
@@ -164,7 +169,7 @@ useCommandPaletteContextCommands(
         {{ $t('package.links.issues') }}
       </LinkBase>
     </li>
-    <li>
+    <li v-if="!airgap">
       <LinkBase
         :to="`https://socket.dev/npm/package/${pkg.name}`"
         :title="$t('common.view_on.socket_dev')"
@@ -173,7 +178,7 @@ useCommandPaletteContextCommands(
         socket.dev
       </LinkBase>
     </li>
-    <li>
+    <li v-if="!airgap">
       <LinkBase
         :to="`https://www.npmjs.com/package/${pkg.name}`"
         :title="$t('common.view_on.npm')"
