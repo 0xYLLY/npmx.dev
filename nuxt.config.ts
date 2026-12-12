@@ -155,7 +155,8 @@ export default defineNuxtConfig({
     '/api/registry/docs/**': { isr: true, cache: { maxAge: 365 * 24 * 60 * 60 } },
     '/api/registry/file/**': { isr: true, cache: { maxAge: 365 * 24 * 60 * 60 } },
     '/api/registry/provenance/**': { isr: true, cache: { maxAge: 365 * 24 * 60 * 60 } },
-    '/api/registry/files/**': { isr: true, cache: { maxAge: 365 * 24 * 60 * 60 } },
+    // The files endpoint serves different slices for dir and expand queries.
+    '/api/registry/files/**': { isr: false },
     '/api/registry/package-meta/**': { isr: 300 },
     '/api/registry/packument/**': {
       isr: { expiration: 300, passQuery: true, allowQuery: ['version'] },
