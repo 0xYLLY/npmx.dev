@@ -4,6 +4,8 @@ import type { AbbreviatedPackument, AbbreviatedPackumentVersion } from '#shared/
 // Mock Nitro globals before importing the module
 vi.stubGlobal('defineCachedFunction', (fn: Function) => fn)
 vi.stubGlobal('$fetch', vi.fn())
+const config = { public: { airgap: false } }
+vi.stubGlobal('useRuntimeConfig', () => config)
 
 const mockAbbreviatedPackument = vi.fn<(name: string) => Promise<AbbreviatedPackument | null>>()
 vi.stubGlobal('fetchNpmPackageAbbreviated', mockAbbreviatedPackument)
@@ -669,10 +671,41 @@ describe('dependency-resolver', () => {
   })
 })
 
-it('rejects an incomplete installation when the offline registry is saturated', async () => {
-  vi.stubGlobal('useRuntimeConfig', () => ({ public: { airgap: true } }))
-  mockAbbreviatedPackument
-    .mockResolvedValueOnce(makePackument('root', [{ version: '1.0.0', deps: { child: '^1' } }]))
-    .mockRejectedValueOnce({ statusCode: 503 })
-  await expect(resolveDependencyTree('root', '1.0.0')).rejects.toMatchObject({ statusCode: 503 })
+describe('air-gap install size', () => {
+  beforeEach(() => {
+    config.public.airgap = true
+    vi.stubGlobal('resolveDependencyTree', resolveDependencyTree)
+    mockAbbreviatedPackument.mockReset()
+    return () => {
+      config.public.airgap = false
+    }
+  })
+
+  const root = makePackument('root', [
+    { version: '1.0.0', unpackedSize: 100, deps: { child: '^1' } },
+  ])
+
+  it.each([401, 403, 429, 503, undefined])(
+    'rejects a partial total on registry failure (%s) and retries the same root',
+    async statusCode => {
+      const { calculateInstallSize } = await import('#server/utils/install-size')
+      const failure = statusCode ? { statusCode } : new Error('connection closed')
+      mockAbbreviatedPackument
+        .mockResolvedValueOnce(root)
+        .mockRejectedValueOnce(failure)
+        .mockResolvedValueOnce(root)
+        .mockResolvedValueOnce(makePackument('child', [{ version: '1.2.0', unpackedSize: 250 }]))
+      await expect(calculateInstallSize('root', '1.0.0')).rejects.toBe(failure)
+      await expect(calculateInstallSize('root', '1.0.0')).resolves.toMatchObject({
+        selfSize: 100,
+        totalSize: 350,
+        dependencyCount: 1,
+      })
+    },
+  )
+
+  it('still skips a dependency confirmed missing by the registry', async () => {
+    mockAbbreviatedPackument.mockResolvedValueOnce(root).mockRejectedValueOnce({ statusCode: 404 })
+    expect([...(await resolveDependencyTree('root', '1.0.0')).keys()]).toEqual(['root@1.0.0'])
+  })
 })

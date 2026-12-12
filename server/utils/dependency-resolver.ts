@@ -15,14 +15,14 @@ export const TARGET_PLATFORM = {
   libc: 'glibc',
 }
 
-// A temporary outage must not turn into a cacheable, smaller install size.
+// Only a confirmed miss can be skipped without caching a registry failure as a smaller install.
 function propagateRegistryFailure(error: unknown) {
   const status = (error as { statusCode?: number } | null)?.statusCode
-  if (status && status >= 500 && useRuntimeConfig().public.airgap) throw error
+  if (status !== 404 && useRuntimeConfig().public.airgap) throw error
 }
 
 /**
- * Fetch abbreviated packument metadata for tree traversal (returns null on error).
+ * Fetch abbreviated packument metadata for tree traversal (returns null for skipped packages).
  * Only install-relevant fields are needed here, so this uses the much smaller abbreviated
  * document rather than the full packument.
  */
