@@ -44,6 +44,9 @@ export default defineNuxtConfig({
     oauthJwkOne: process.env.OAUTH_JWK_ONE || undefined,
     // Private npm registry used by air-gapped builds (see modules/airgap.ts)
     registryUrl: '',
+    registryToken: '',
+    airgapInventoryPath: '',
+    airgapAdvisoryPath: '',
     // Directory where air-gapped builds remember which packages the registry has
     availabilityDir: '',
     // Upstash Redis for distributed OAuth token refresh locking in production
@@ -132,7 +135,7 @@ export default defineNuxtConfig({
       isr: {
         expiration: 300,
         passQuery: true,
-        allowQuery: ['offset', 'limit', 'sort', 'stable-only'],
+        allowQuery: ['offset', 'limit', 'sort', 'stable-only', 'around'],
       },
     },
     '/api/changelog/md/**': {
@@ -154,6 +157,10 @@ export default defineNuxtConfig({
     '/api/registry/provenance/**': { isr: true, cache: { maxAge: 365 * 24 * 60 * 60 } },
     '/api/registry/files/**': { isr: true, cache: { maxAge: 365 * 24 * 60 * 60 } },
     '/api/registry/package-meta/**': { isr: 300 },
+    '/api/registry/packument/**': {
+      isr: { expiration: 300, passQuery: true, allowQuery: ['version'] },
+    },
+    '/api/airgap/**': { isr: false, cache: false },
     '/:pkg/.well-known/skills/**': { isr: 3600 },
     '/:scope/:pkg/.well-known/skills/**': { isr: 3600 },
     '/_avatar/**': { isr: 3600, proxy: 'https://www.gravatar.com/avatar/**' },
@@ -360,7 +367,7 @@ export default defineNuxtConfig({
   },
 
   ogImage: {
-    enabled: !isStorybook,
+    enabled: !isStorybook && process.env.NPMX_AIRGAP !== 'true',
     cacheMaxAgeSeconds: 60 * 60 * 24, // 1 day, download counts change daily
     security: {
       // Reuse image-proxy HMAC secret to avoid managing a second secret.

@@ -45,9 +45,9 @@ export function getVersionMeta(packument: Packument, version: string): PackageVe
     time: packument.time?.[version],
     engines: manifest?.engines,
     deprecated: manifest?.deprecated,
-    provenance: !!manifest?.dist.attestations?.provenance,
+    provenance: !!manifest?.dist?.attestations?.provenance,
     trustedPublisher: !!manifest?._npmUser?.trustedPublisher,
-    integrity: manifest?.dist.integrity,
+    integrity: manifest?.dist?.integrity,
   }
 }
 

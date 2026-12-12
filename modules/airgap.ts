@@ -1,6 +1,7 @@
 import process from 'node:process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { npmHighImpact } from 'npm-high-impact'
 import {
   addPlugin,
@@ -14,6 +15,7 @@ import {
   type AlgoliaPackageRecord,
   type SearchIndexEntry,
 } from './runtime/airgap/search'
+import { parseBuildIndex, publicNameIndex } from './runtime/airgap/build-index'
 
 /**
  * Whether this build runs without internet access, serving packages from a
@@ -47,6 +49,7 @@ async function fetchSearchIndex({
     const names = npmHighImpact.slice(index, index + ALGOLIA_BATCH_SIZE)
     const response = await fetch(`https://${appId}-dsn.algolia.net/1/indexes/*/objects`, {
       method: 'POST',
+      signal: AbortSignal.timeout(30_000),
       headers: { 'x-algolia-api-key': apiKey, 'x-algolia-application-id': appId },
       body: JSON.stringify({
         requests: names.map(name => ({ indexName, objectID: name })),
@@ -61,6 +64,20 @@ async function fetchSearchIndex({
     )
   }
   return entries
+}
+
+async function buildIndex(config: AlgoliaConfig, offline: boolean) {
+  const path = process.env.NPMX_AIRGAP_INDEX
+  const expected = process.env.NPMX_AIRGAP_INDEX_SHA256
+  if (!path) {
+    if (expected) throw new Error('NPMX_AIRGAP_INDEX_SHA256 requires NPMX_AIRGAP_INDEX')
+    return offline ? publicNameIndex(npmHighImpact) : fetchSearchIndex(config)
+  }
+  const data = await readFile(path)
+  if (expected && createHash('sha256').update(data).digest('hex') !== expected.toLowerCase()) {
+    throw new Error('Air-gap search index checksum mismatch')
+  }
+  return parseBuildIndex(data.toString('utf8'))
 }
 
 /**
@@ -82,12 +99,25 @@ export default defineNuxtModule({
     const resolver = createResolver(import.meta.url)
 
     nuxt.options.runtimeConfig.public.airgap = true
+    const offline = process.env.NPMX_AIRGAP_OFFLINE === 'true'
+    if (offline) {
+      // Only the Geist families ship with this repository. Other scripts use
+      // the system fallback rather than contacting a remote font provider.
+      nuxt.hook('fonts:providers', providers => {
+        for (const name of Object.keys(providers)) {
+          if (name !== 'local') delete providers[name]
+        }
+      })
+    }
 
     addServerPlugin(resolver.resolve('./runtime/airgap/server/outbound-fetch'))
     for (const [route, handler] of [
       ['/_registry/**', 'registry-proxy.get'],
       ['/_meta/**', 'version-meta.get'],
       ['/_jsdelivr/**', 'jsdelivr.get'],
+      ['/_download/**', 'download.get'],
+      ['/_airgap/live', 'live.get'],
+      ['/_airgap/ready', 'ready.get'],
     ]) {
       addServerHandler({
         route,
@@ -104,7 +134,11 @@ export default defineNuxtModule({
       )
     })
     for (const route of Object.keys(nuxt.options.routeRules ?? {})) {
-      if (route.startsWith('/_v/')) delete nuxt.options.routeRules![route]
+      if (route.startsWith('/_v/') || route === '/_avatar/**')
+        delete nuxt.options.routeRules![route]
+    }
+    for (const route of ['/oauth-client-metadata.json', '/.well-known/jwks.json']) {
+      nuxt.options.routeRules![route] = { prerender: false }
     }
 
     // Registry responses are cached in memory. Packuments run to several
@@ -126,7 +160,7 @@ export default defineNuxtModule({
     // oxlint-disable-next-line eslint/no-underscore-dangle
     if (nuxt.options._prepare) return
 
-    const entries = await fetchSearchIndex(nuxt.options.runtimeConfig.public.algolia)
+    const entries = await buildIndex(nuxt.options.runtimeConfig.public.algolia, offline)
     await mkdir(assetsDir, { recursive: true })
     await writeFile(join(assetsDir, 'search-index.json'), JSON.stringify(entries))
   },

@@ -19,6 +19,7 @@ import * as com from '../shared/types/lexicons/com'
 import * as site from '../shared/types/lexicons/site'
 import { generateBlogTID, npmxPublicationRkey } from '#shared/utils/atproto'
 import { setTimeout } from 'node:timers/promises'
+import { isAirgapBuild } from './airgap'
 
 const syncedDocuments = new Map<string, string>()
 
@@ -37,6 +38,7 @@ type DocumentToSync = { tid: string; document: site.standard.document.Main }
 export default defineNuxtModule({
   meta: { name: 'standard-site-sync' },
   async setup() {
+    if (isAirgapBuild()) return
     const nuxt = useNuxt()
     const { resolve } = createResolver(import.meta.url)
     const contentDir = resolve('../app/pages/blog')

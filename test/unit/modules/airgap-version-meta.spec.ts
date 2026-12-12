@@ -59,6 +59,20 @@ describe('resolveSpecifier', () => {
 })
 
 describe('resolveLatestVersion', () => {
+  it('handles a mirror without publish times or distribution metadata', () => {
+    const sparse = {
+      'name': 'demo',
+      'dist-tags': { latest: '1.0.0' },
+      'versions': { '1.0.0': { version: '1.0.0' } },
+    } as unknown as Packument
+    expect(resolveLatestVersion(sparse, 'latest', { metadata: true, now })).toMatchObject({
+      version: '1.0.0',
+      publishedAt: null,
+      provenance: false,
+      integrity: undefined,
+    })
+  })
+
   it('reports the resolved version with its publish time and optional metadata', () => {
     expect(resolveLatestVersion(packument, 'latest', { metadata: true, now })).toEqual({
       name: 'demo',
