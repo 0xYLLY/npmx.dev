@@ -36,15 +36,17 @@ const { data: resolvedVersion, status: resolvedStatus } = await useResolvedVersi
   requestedVersion,
 )
 
-defineOgImage(
-  'Package.takumi',
-  {
-    name: () => packageName.value,
-    version: () => requestedVersion.value,
-    variant: 'download-chart',
-  },
-  { alt: () => `npm package ${packageName.value} download chart and stats` },
-)
+if (!airgap) {
+  defineOgImage(
+    'Package.takumi',
+    {
+      name: () => packageName.value,
+      version: () => requestedVersion.value,
+      variant: 'download-chart',
+    },
+    { alt: () => `npm package ${packageName.value} download chart and stats` },
+  )
+}
 
 if (import.meta.server) {
   assertValidPackageName(packageName.value)
@@ -69,7 +71,7 @@ const { data: readmeData, status: readmeStatus } = useLazyFetch<ReadmeResponse>(
 )
 
 const playgroundLinks = computed(() => [
-  ...readmeData.value.playgroundLinks,
+  ...(readmeData.value?.playgroundLinks ?? []),
   // Libraries with a storybook field in package.json contain a link to their deployed playground
   ...(pkg.value?.storybook?.url
     ? [
@@ -106,11 +108,12 @@ const tocItems = computed(() => readmeData.value?.toc ?? [])
 const { activeId: activeTocId } = useActiveTocItem(tocItems)
 
 // Check if package exists on JSR (only for scoped packages)
-const { data: jsrInfo } = useLazyFetch<JsrPackageInfo>(() => `/api/jsr/${packageName.value}`, {
-  default: () => ({ exists: false }),
-  // Only fetch for scoped packages (JSR requirement)
-  immediate: computed(() => packageName.value.startsWith('@')).value,
-})
+const jsrInfo = airgap
+  ? shallowRef<JsrPackageInfo>({ exists: false })
+  : useLazyFetch<JsrPackageInfo>(() => `/api/jsr/${packageName.value}`, {
+      default: () => ({ exists: false }),
+      immediate: packageName.value.startsWith('@'),
+    }).data
 
 // Fetch total install size (lazy, can be slow for large dependency trees)
 const {
@@ -129,16 +132,19 @@ const {
   },
 )
 
-// Trigger fetch only when we have the real resolved version
-watch(
-  [resolvedVersion, resolvedStatus],
-  ([version, status]) => {
-    if (version && status === 'success') {
-      fetchInstallSize()
-    }
-  },
-  { immediate: true },
-)
+// Trigger fetch only when we have the real resolved version.
+// Client-only: install size walks the whole dependency tree, so never block SSR on it.
+if (import.meta.client) {
+  watch(
+    [resolvedVersion, resolvedStatus],
+    ([version, status]) => {
+      if (version && status === 'success') {
+        fetchInstallSize()
+      }
+    },
+    { immediate: true },
+  )
+}
 
 const { data: skillsData } = useLazyFetch<SkillsListResponse>(
   () => {
@@ -198,7 +204,7 @@ const commandPalettePackageContext = computed(() => {
     resolvedVersion: resolvedVersion.value ?? packageData['dist-tags']?.latest ?? null,
     latestVersion: packageData['dist-tags']?.latest ?? null,
     versions: commandPaletteVersions.value ?? Object.keys(packageData.versions ?? {}),
-    tarballUrl: packageData.requestedVersion?.dist.tarball ?? null,
+    tarballUrl: packageData.requestedVersion?.dist?.tarball ?? null,
   }
 })
 
@@ -247,17 +253,6 @@ if (isSpaFallback.value || isHydratingWithServerContent.value) {
 }
 
 const displayVersion = computed(() => pkg.value?.requestedVersion ?? null)
-const versionSecurityMetadata = computed<PackageVersionInfo[]>(() => {
-  if (!pkg.value) return []
-  if (pkg.value.securityVersions?.length) return pkg.value.securityVersions
-
-  return Object.entries(pkg.value.versions).map(([version, metadata]) => ({
-    version,
-    time: pkg.value?.time?.[version],
-    trustStatus: metadata.trustStatus,
-    deprecated: metadata.deprecated,
-  }))
-})
 
 // Process package description
 const pkgDescription = useMarkdown(() => ({
@@ -278,7 +273,7 @@ const {
 } = useLazyFetch<ProvenanceDetails | null>(
   () => {
     const v = displayVersion.value
-    if (!v || !hasProvenance(v)) return ''
+    if (airgap || !v || !hasProvenance(v)) return ''
     return `/api/registry/provenance/${packageName.value}/v/${v.version}`
   },
   {
@@ -287,7 +282,7 @@ const {
     immediate: false,
   },
 )
-if (import.meta.client) {
+if (import.meta.client && !airgap) {
   watch(
     displayVersion,
     v => {
@@ -330,11 +325,7 @@ const deprecationNoticeMessage = useMarkdown(() => ({
   text: deprecationNotice.value?.message ?? '',
 }))
 
-const publishSecurityDowngrade = computed(() => {
-  const currentVersion = displayVersion.value?.version
-  if (!currentVersion) return null
-  return detectPublishSecurityDowngradeForVersion(versionSecurityMetadata.value, currentVersion)
-})
+const publishSecurityDowngrade = computed(() => pkg.value?.publishSecurityDowngrade ?? null)
 
 const installVersionOverride = computed(
   () => publishSecurityDowngrade.value?.trustedVersion ?? null,
@@ -356,8 +347,7 @@ const downgradeFallbackInstallText = computed(() => {
 
 const sizeTooltip = computed(() => {
   const chunks = [
-    displayVersion.value &&
-      displayVersion.value.dist.unpackedSize &&
+    displayVersion.value?.dist?.unpackedSize &&
       $t('package.stats.size_tooltip.unpacked', {
         size: bytesFormatter.format(displayVersion.value.dist.unpackedSize),
       }),
@@ -384,7 +374,7 @@ const hasDependencies = computed(() => {
 })
 
 // Vulnerability count for the stats banner
-const vulnCount = computed(() => vulnTree.value?.totalCounts.total ?? 0)
+const vulnCount = computed(() => vulnTree.value?.totalCounts?.total ?? 0)
 const hasVulnerabilities = computed(() => vulnCount.value > 0)
 
 // Total transitive dependencies count (from either vuln tree or install size)
@@ -399,7 +389,7 @@ const totalDepsCount = computed(() => {
   return null
 })
 
-const { repositoryUrl } = useRepositoryUrl(displayVersion)
+const { repositoryUrl } = useRepositoryUrl(() => (airgap ? null : displayVersion.value))
 
 const { repoRef } = useRepoMeta(repositoryUrl)
 
@@ -416,7 +406,7 @@ function hasProvenance(version: PackumentVersion | null): boolean {
 // Get @types package name if available (non-deprecated)
 const typesPackageName = computed(() => {
   if (!packageAnalysis.value) return null
-  if (packageAnalysis.value.types.kind !== '@types') return null
+  if (packageAnalysis.value.types?.kind !== '@types') return null
   if (packageAnalysis.value.types.deprecated) return null
   return packageAnalysis.value.types.packageName
 })
@@ -552,7 +542,7 @@ const showSkeleton = shallowRef(false)
               </p>
             </div>
 
-            <PackageExternalLinks :pkg :jsrInfo />
+            <PackageExternalLinks v-if="!airgap" :pkg :jsrInfo />
             <PackageMetricsBadges
               v-if="resolvedVersion"
               :package-name="packageName"
@@ -674,23 +664,28 @@ const showSkeleton = shallowRef(false)
                   <span v-else>-</span>
                 </span>
 
-                <!-- Total install size in parens -->
-                <template v-if="displayVersion?.dist?.unpackedSize !== installSize?.totalSize">
-                  <span class="ms-1">
-                    <span
-                      v-if="installSizeStatus === 'pending'"
-                      class="inline-flex items-center gap-1 text-fg-subtle"
-                    >
-                      (<span class="i-svg-spinners:ring-resize w-3 h-3" aria-hidden="true" />)
+                <!-- Total install size in parens.
+                     Client-only: the lazy install-size fetch can resolve after the server HTML is
+                     rendered but before the payload is serialized, so the value would be hydrated
+                     even though the server rendered something else (a spinner or '-'). -->
+                <ClientOnly>
+                  <template v-if="displayVersion?.dist?.unpackedSize !== installSize?.totalSize">
+                    <span class="ms-1">
+                      <span
+                        v-if="installSizeStatus === 'pending'"
+                        class="inline-flex items-center gap-1 text-fg-subtle"
+                      >
+                        (<span class="i-svg-spinners:ring-resize w-3 h-3" aria-hidden="true" />)
+                      </span>
+                      <span v-else-if="installSize?.totalSize" dir="ltr">
+                        <span class="text-fg-subtle">(</span
+                        >{{ bytesFormatter.format(installSize.totalSize)
+                        }}<span class="text-fg-subtle">)</span>
+                      </span>
+                      <span v-else class="text-fg-subtle">(-)</span>
                     </span>
-                    <span v-else-if="installSize?.totalSize" dir="ltr">
-                      <span class="text-fg-subtle">(</span
-                      >{{ bytesFormatter.format(installSize.totalSize)
-                      }}<span class="text-fg-subtle">)</span>
-                    </span>
-                    <span v-else class="text-fg-subtle">(-)</span>
-                  </span>
-                </template>
+                  </template>
+                </ClientOnly>
               </dd>
             </div>
 
@@ -782,7 +777,7 @@ const showSkeleton = shallowRef(false)
             <!-- Package manager dropdown + Download button -->
             <div class="flex items-center gap-2">
               <PackageDownloadButton
-                v-if="displayVersion"
+                v-if="displayVersion?.dist?.tarball"
                 :package-name="pkg.name"
                 :version="displayVersion"
               />
@@ -810,7 +805,11 @@ const showSkeleton = shallowRef(false)
                   scope="global"
                 >
                   <template #provenance>
+                    <span v-if="airgap">{{
+                      $t('package.security_downgrade.provenance_link_text')
+                    }}</span>
                     <a
+                      v-else
                       href="https://docs.npmjs.com/generating-provenance-statements"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -830,7 +829,11 @@ const showSkeleton = shallowRef(false)
                   scope="global"
                 >
                   <template #trustedPublishing>
+                    <span v-if="airgap">{{
+                      $t('package.security_downgrade.trusted_publishing_link_text')
+                    }}</span>
                     <a
+                      v-else
                       href="https://docs.npmjs.com/trusted-publishers"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -850,7 +853,11 @@ const showSkeleton = shallowRef(false)
                   scope="global"
                 >
                   <template #provenance>
+                    <span v-if="airgap">{{
+                      $t('package.security_downgrade.provenance_link_text')
+                    }}</span>
                     <a
+                      v-else
                       href="https://docs.npmjs.com/generating-provenance-statements"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -860,7 +867,11 @@ const showSkeleton = shallowRef(false)
                     /></a>
                   </template>
                   <template #trustedPublishing>
+                    <span v-if="airgap">{{
+                      $t('package.security_downgrade.trusted_publishing_link_text')
+                    }}</span>
                     <a
+                      v-else
                       href="https://docs.npmjs.com/trusted-publishers"
                       target="_blank"
                       rel="noopener noreferrer"
@@ -906,6 +917,11 @@ const showSkeleton = shallowRef(false)
           <PackageSizeDecrease v-else-if="sizeDiff?.direction === 'decrease'" :diff="sizeDiff" />
           <!-- Vulnerability scan -->
           <ClientOnly>
+            <AirgapPackageHealth
+              v-if="airgap && resolvedVersion"
+              :package-name="pkg.name"
+              :version="resolvedVersion"
+            />
             <PackageVulnerabilityTree
               v-if="resolvedVersion && !airgap"
               :package-name="pkg.name"
@@ -953,7 +969,7 @@ const showSkeleton = shallowRef(false)
             />
 
             <!-- Playground links -->
-            <PackagePlaygrounds v-if="playgroundLinks.length" :links="playgroundLinks" />
+            <PackagePlaygrounds v-if="!airgap && playgroundLinks.length" :links="playgroundLinks" />
 
             <PackageCompatibility :engines="displayVersion?.engines" />
 
@@ -1052,7 +1068,7 @@ const showSkeleton = shallowRef(false)
           </p>
 
           <section
-            v-if="hasProvenance(displayVersion) && isMounted"
+            v-if="!airgap && hasProvenance(displayVersion) && isMounted"
             id="provenance"
             class="scroll-mt-20"
           >
