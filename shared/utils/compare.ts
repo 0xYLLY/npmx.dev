@@ -17,6 +17,33 @@ export function shouldHideFacetInVersionComparison(facetId: string): boolean {
   return (VERSION_COMPARISON_EXCLUDED_FACETS as readonly string[]).includes(facetId)
 }
 
+/** Facets whose data comes from public services that air-gapped builds can't reach. */
+const AIRGAP_UNAVAILABLE_FACETS = [
+  'downloads',
+  'vulnerabilities',
+  'totalLikes',
+  'githubStars',
+  'githubForks',
+  'githubIssues',
+] as const
+
+export interface FacetVisibility {
+  /** The build runs without internet access. */
+  airgap?: boolean
+  /** Every compared entry is a version of the same package. */
+  versionComparison?: boolean
+}
+
+/** Whether a facet can be shown and selected in the given comparison. */
+export function isFacetVisible(
+  facetId: string,
+  { airgap = false, versionComparison = false }: FacetVisibility,
+): boolean {
+  if (airgap && (AIRGAP_UNAVAILABLE_FACETS as readonly string[]).includes(facetId)) return false
+  if (versionComparison && shouldHideFacetInVersionComparison(facetId)) return false
+  return true
+}
+
 function getRealPackages(packages: string[]): string[] {
   return packages.filter(p => p !== NO_DEPENDENCY_ID)
 }

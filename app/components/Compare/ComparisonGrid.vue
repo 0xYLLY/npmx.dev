@@ -15,6 +15,9 @@ const props = defineProps<{
   showNoDependency?: boolean
 }>()
 
+// The e18e site is unreachable when air-gapped, so its name is shown without a link
+const { airgap } = useRuntimeConfig().public
+
 /** Total column count including the optional no-dep column */
 const totalColumns = computed(() => props.columns.length + (props.showNoDependency ? 1 : 0))
 const visibleColumns = computed(() => Math.min(totalColumns.value, 4))
@@ -92,7 +95,8 @@ function getReplacementTooltip(col: ComparisonGridColumn): string {
                 <p class="text-xs text-fg-muted">
                   <i18n-t keypath="compare.no_dependency.tooltip_description" tag="span">
                     <template #link>
-                      <LinkBase to="https://e18e.dev/docs/replacements/">{{
+                      <span v-if="airgap">{{ $t('compare.no_dependency.e18e_community') }}</span>
+                      <LinkBase v-else to="https://e18e.dev/docs/replacements/">{{
                         $t('compare.no_dependency.e18e_community')
                       }}</LinkBase>
                     </template>

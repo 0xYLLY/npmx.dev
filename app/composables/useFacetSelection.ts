@@ -8,16 +8,6 @@ export interface FacetInfoWithLabels extends Omit<FacetInfo, 'id'> {
   formatter?: (value: number) => string
 }
 
-/** Facets whose data comes from services that air-gapped builds can't reach. */
-const AIRGAP_UNAVAILABLE_FACETS: ReadonlySet<ComparisonFacet> = new Set<ComparisonFacet>([
-  'downloads',
-  'vulnerabilities',
-  'totalLikes',
-  'githubStars',
-  'githubForks',
-  'githubIssues',
-])
-
 // Get facets in a category (excluding coming soon)
 function getFacetsInCategory(category: string): ComparisonFacet[] {
   return ALL_FACETS.filter(f => {
@@ -26,17 +16,29 @@ function getFacetsInCategory(category: string): ComparisonFacet[] {
   })
 }
 
+export interface FacetSelectionOptions {
+  /** Whether every compared entry is a version of the same package. */
+  versionComparison?: MaybeRefOrGetter<boolean>
+}
+
 /**
  * Composable for managing comparison facet selection with URL sync.
  *
+ * Selection, defaults, and the "all"/"none" actions only cover visible facets:
+ * air-gapped builds hide facets from unreachable services, and version
+ * comparisons hide package-level facets.
+ *
  * @param queryParam - The URL query parameter name to use (default: 'facets')
  */
-export function useFacetSelection(queryParam = 'facets') {
-  // Air-gapped builds can't reach the download, vulnerability, likes, or GitHub services.
+export function useFacetSelection(queryParam = 'facets', options: FacetSelectionOptions = {}) {
   const { airgap } = useRuntimeConfig().public
-  const isAvailable = (facet: ComparisonFacet) => !airgap || !AIRGAP_UNAVAILABLE_FACETS.has(facet)
-  const availableFacets = ALL_FACETS.filter(isAvailable)
-  const defaultFacets = DEFAULT_FACETS.filter(isAvailable)
+  const visibility = computed(() => ({
+    airgap,
+    versionComparison: toValue(options.versionComparison) ?? false,
+  }))
+  const isAvailable = (facet: ComparisonFacet) => isFacetVisible(facet, visibility.value)
+  const availableFacets = computed(() => ALL_FACETS.filter(isAvailable))
+  const defaultFacets = computed(() => DEFAULT_FACETS.filter(isAvailable))
 
   const { t } = useI18n()
   const compactNumberFormatter = useCompactNumberFormatter()
@@ -188,7 +190,7 @@ export function useFacetSelection(queryParam = 'facets') {
   const selectedFacetIds = computed<ComparisonFacet[]>({
     get() {
       if (!facetsParam.value) {
-        return defaultFacets
+        return defaultFacets.value
       }
 
       // Parse comma-separated facets and filter valid, non-comingSoon ones
@@ -197,14 +199,14 @@ export function useFacetSelection(queryParam = 'facets') {
         .map(f => f.trim())
         .filter(
           (f): f is ComparisonFacet =>
-            availableFacets.includes(f as ComparisonFacet) &&
+            availableFacets.value.includes(f as ComparisonFacet) &&
             !FACET_INFO[f as ComparisonFacet].comingSoon,
         )
 
-      return parsed.length > 0 ? parsed : defaultFacets
+      return parsed.length > 0 ? [...new Set(parsed)] : defaultFacets.value
     },
     set(facets) {
-      if (facets.length === 0 || arraysEqual(facets, defaultFacets)) {
+      if (facets.length === 0 || arraysEqual(facets, defaultFacets.value)) {
         // Remove param if using defaults
         facetsParam.value = ''
       } else {
@@ -256,16 +258,16 @@ export function useFacetSelection(queryParam = 'facets') {
 
   // Select all facets globally
   function selectAll(): void {
-    selectedFacetIds.value = defaultFacets
+    selectedFacetIds.value = defaultFacets.value
   }
 
   // Deselect all facets globally (keeps first facet to ensure at least one)
   function deselectAll(): void {
-    selectedFacetIds.value = [defaultFacets[0] as ComparisonFacet]
+    selectedFacetIds.value = defaultFacets.value.slice(0, 1)
   }
 
   // Check if all facets are selected
-  const isAllSelected = computed(() => selectedFacetIds.value.length === defaultFacets.length)
+  const isAllSelected = computed(() => defaultFacets.value.every(isFacetSelected))
 
   // Check if only one facet is selected (minimum)
   const isNoneSelected = computed(() => selectedFacetIds.value.length === 1)
@@ -301,7 +303,8 @@ export function useFacetSelection(queryParam = 'facets') {
     deselectAll,
     isAllSelected,
     isNoneSelected,
-    allFacets: availableFacets,
+    /** Facets this build can show, whatever is being compared */
+    allFacets: ALL_FACETS.filter(facet => isFacetVisible(facet, { airgap })),
     facetLabels,
     // Facet info with i18n
     getCategoryLabel,

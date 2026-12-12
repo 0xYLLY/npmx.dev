@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { buildCompareScatterChartDataset } from '~/utils/compare-scatter-chart'
+import {
+  buildCompareScatterChartDataset,
+  resolveScatterAxisFacet,
+  SCATTER_X_AXIS_FACETS,
+  SCATTER_Y_AXIS_FACETS,
+} from '~/utils/compare-scatter-chart'
 
 vi.mock('~/utils/charts', () => ({
   applyEllipsis: vi.fn((value: string, limit: number) => `ellipsis(${value},${limit})`),
@@ -1054,5 +1059,33 @@ describe('buildCompareScatterChartDataset', () => {
     )
 
     expect(result).toEqual([])
+  })
+})
+
+describe('resolveScatterAxisFacet', () => {
+  it('keeps the current facet while it is available', () => {
+    expect(
+      resolveScatterAxisFacet('license', ['downloads', 'license'], SCATTER_X_AXIS_FACETS),
+    ).toBe('license')
+  })
+
+  it('defaults to downloads and install size when available', () => {
+    const available: ComparisonFacet[] = ['downloads', 'installSize', 'dependencies']
+    expect(resolveScatterAxisFacet(undefined, available, SCATTER_X_AXIS_FACETS)).toBe('downloads')
+    expect(resolveScatterAxisFacet(undefined, available, SCATTER_Y_AXIS_FACETS)).toBe(
+      'installSize',
+    )
+  })
+
+  it('falls back when downloads are hidden', () => {
+    const available: ComparisonFacet[] = ['installSize', 'dependencies']
+    expect(resolveScatterAxisFacet('downloads', available, SCATTER_X_AXIS_FACETS)).toBe(
+      'dependencies',
+    )
+  })
+
+  it('uses the first available facet when no preferred one is available', () => {
+    expect(resolveScatterAxisFacet(undefined, ['license'], SCATTER_X_AXIS_FACETS)).toBe('license')
+    expect(resolveScatterAxisFacet(undefined, [], SCATTER_X_AXIS_FACETS)).toBeUndefined()
   })
 })

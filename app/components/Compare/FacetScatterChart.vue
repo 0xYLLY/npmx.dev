@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { SelectField } from '#components'
-import { ref, computed } from 'vue'
+import { computed, shallowRef } from 'vue'
 import {
   VueUiScatter,
   type VueUiScatterConfig,
   type VueUiScatterDatasetItem,
   type VueUiScatterSeries,
 } from 'vue-data-ui/vue-ui-scatter'
-import { buildCompareScatterChartDataset } from '~/utils/compare-scatter-chart'
+import {
+  buildCompareScatterChartDataset,
+  resolveScatterAxisFacet,
+  SCATTER_X_AXIS_FACETS,
+  SCATTER_Y_AXIS_FACETS,
+} from '~/utils/compare-scatter-chart'
 import { copyAltTextForCompareScatterChart } from '~/utils/charts'
 import { useColors } from '~/composables/useColors'
 import { downloadFileLink } from '~/utils/download'
@@ -54,6 +59,7 @@ watch(
 
 const isDarkMode = computed(() => resolvedMode.value === 'dark')
 
+const { airgap } = useRuntimeConfig().public
 const { facetLabels } = useFacetSelection()
 
 const isVersionComparisonComputed = computed(() => isVersionComparison(props.packages))
@@ -77,19 +83,44 @@ const chartableFacets = computed(() =>
       description: facet.description,
       chartable: facet.chartable_scatter,
     }))
-    .filter(facet => {
-      if (!facet.chartable) return false
-      if (isVersionComparisonComputed.value && shouldHideFacetInVersionComparison(facet.name)) {
-        return false
-      }
-      return true
-    }),
+    .filter(
+      facet =>
+        facet.chartable &&
+        isFacetVisible(facet.name, {
+          airgap,
+          versionComparison: isVersionComparisonComputed.value,
+        }),
+    ),
 )
 
-const selectedFacetX = ref<ComparisonFacet>(
-  isVersionComparisonComputed.value ? 'dependencies' : 'downloads',
-)
-const selectedFacetY = ref<ComparisonFacet>('installSize')
+const chartableFacetNames = computed(() => chartableFacets.value.map(facet => facet.name))
+
+// The chosen axes fall back to an available facet when the comparison hides them
+const chosenFacetX = shallowRef<ComparisonFacet>()
+const chosenFacetY = shallowRef<ComparisonFacet>()
+
+const selectedFacetX = computed<ComparisonFacet>({
+  get: () =>
+    resolveScatterAxisFacet(
+      chosenFacetX.value,
+      chartableFacetNames.value,
+      SCATTER_X_AXIS_FACETS,
+    ) ?? 'dependencies',
+  set: facet => {
+    chosenFacetX.value = facet
+  },
+})
+const selectedFacetY = computed<ComparisonFacet>({
+  get: () =>
+    resolveScatterAxisFacet(
+      chosenFacetY.value,
+      chartableFacetNames.value,
+      SCATTER_Y_AXIS_FACETS,
+    ) ?? 'installSize',
+  set: facet => {
+    chosenFacetY.value = facet
+  },
+})
 
 const dataset = computed<VueUiScatterDatasetItem[]>(() =>
   buildCompareScatterChartDataset(

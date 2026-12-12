@@ -72,6 +72,13 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
   const bytesFormatter = useBytesFormatter()
   const packages = computed(() => toValue(packageNames))
 
+  // Downloads, vulnerabilities, likes, and GitHub data come from public services
+  // that air-gapped builds can't reach, so they are not requested there.
+  const { airgap } = useRuntimeConfig().public
+  function fetchPublic<T>(load: () => Promise<T>): Promise<T | null> {
+    return airgap ? Promise.resolve(null) : load().catch(() => null)
+  }
+
   // Cache of fetched data by package name (source of truth)
   const cache = shallowRef(new Map<string, PackageComparisonData>())
 
@@ -146,29 +153,35 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
             const isGitHub = repoInfo?.provider === 'github'
             const [downloads, analysis, vulns, likes, ghRepo, ghIssues] = await Promise.all([
               // Download counts are per-package, not per-version.
-              $fetch<{ downloads: number }>(
-                `https://api.npmjs.org/downloads/point/last-week/${encodePackageName(name)}`,
-              ).catch(() => null),
+              fetchPublic(() =>
+                $fetch<{ downloads: number }>(
+                  `https://api.npmjs.org/downloads/point/last-week/${encodePackageName(name)}`,
+                ),
+              ),
               $fetch<PackageAnalysisResponse>(
                 `/api/registry/analysis/${encodePackageName(name)}${versionSuffix}`,
               ).catch(() => null),
-              $fetch<VulnerabilityTreeResult>(
-                `/api/registry/vulnerabilities/${encodePackageName(name)}${versionSuffix}`,
-              ).catch(() => null),
-              $fetch<PackageLikes>(`/api/social/likes/${encodePackageName(name)}`).catch(
-                () => null,
+              fetchPublic(() =>
+                $fetch<VulnerabilityTreeResult>(
+                  `/api/registry/vulnerabilities/${encodePackageName(name)}${versionSuffix}`,
+                ),
+              ),
+              fetchPublic(() =>
+                $fetch<PackageLikes>(`/api/social/likes/${encodePackageName(name)}`),
               ),
               isGitHub
-                ? $fetch<{ repo: { stars?: number; forks?: number } }>(
-                    `https://ungh.cc/repos/${repoInfo.owner}/${repoInfo.repo}`,
-                  ).catch(() => null)
+                ? fetchPublic(() =>
+                    $fetch<{ repo: { stars?: number; forks?: number } }>(
+                      `https://ungh.cc/repos/${repoInfo.owner}/${repoInfo.repo}`,
+                    ),
+                  )
                 : Promise.resolve(null),
               isGitHub
-                ? $fetch<{ issues: number | null }>(
-                    `/api/github/issues/${repoInfo.owner}/${repoInfo.repo}`,
+                ? fetchPublic(() =>
+                    $fetch<{ issues: number | null }>(
+                      `/api/github/issues/${repoInfo.owner}/${repoInfo.repo}`,
+                    ).then(res => (typeof res?.issues === 'number' ? res.issues : null)),
                   )
-                    .then(res => (typeof res?.issues === 'number' ? res.issues : null))
-                    .catch(() => null)
                 : Promise.resolve(null),
             ])
             const packageSize = versionData.dist?.unpackedSize
@@ -203,10 +216,13 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
               directDeps: getDependencyCount(versionData),
               installSize: undefined, // Will be filled in second pass
               analysis: analysis ?? undefined,
-              vulnerabilities: {
-                count: vulnsTotal,
-                severity: vulnsSeverity,
-              },
+              // Without a vulnerability scan, report no data rather than zero vulnerabilities
+              vulnerabilities: airgap
+                ? undefined
+                : {
+                    count: vulnsTotal,
+                    severity: vulnsSeverity,
+                  },
               metadata: {
                 license: pkg.license,
                 // Use version-specific publish time, NOT time.modified (which can be
