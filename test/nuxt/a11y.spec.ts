@@ -286,6 +286,7 @@ import {
   TabItem,
   TabPanel,
   ButtonCopyMd,
+  AirgapPackageHealth,
 } from '#components'
 
 // Server variant components must be imported directly to test the server-side render
@@ -308,6 +309,16 @@ import type { VueUiXyDatasetItem, VueUiXySvgSlotProps } from 'vue-data-ui/vue-ui
 import type { VueUiStackbarSvgSlotProps } from 'vue-data-ui/vue-ui-stackbar'
 
 describe('component accessibility audits', () => {
+  describe('AirgapPackageHealth', () => {
+    it('labels the registry coverage form and package action', async () => {
+      for (const props of [{}, { packageName: 'example', version: '1.0.0' }]) {
+        const component = await mountSuspended(AirgapPackageHealth, { props })
+        expect((await runAxe(component)).violations).toEqual([])
+        component.unmount()
+      }
+    })
+  })
+
   describe('DateTime', () => {
     it('should have no accessibility violations with ISO string datetime', async () => {
       const component = await mountSuspended(DateTime, {

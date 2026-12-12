@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 
 // Mock Nitro globals before importing the module
 vi.stubGlobal('defineCachedFunction', (fn: Function) => fn)
+vi.stubGlobal('useRuntimeConfig', () => ({ public: { airgap: false } }))
 const $fetchMock = vi.fn()
 vi.stubGlobal('$fetch', $fetchMock)
 

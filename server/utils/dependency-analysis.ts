@@ -15,6 +15,8 @@ import type {
 import { mapWithConcurrency } from '#shared/utils/async'
 import { resolveDependencyTree, resolveVersion } from './dependency-resolver'
 import { compare, isGreaterOrEqual, isLess } from 'verkit'
+import { checkAirgapCoverage, resolveAirgapDependency } from './airgap-coverage'
+import { advisoryStatus, loadAdvisorySnapshot, matchAdvisories } from './airgap-advisories'
 
 /** Maximum concurrent requests for fetching vulnerability details */
 const OSV_DETAIL_CONCURRENCY = 25
@@ -258,10 +260,49 @@ function getSeverityLevel(vuln: OsvVulnerability): OsvSeverityLevel {
 
 /**
  * Analyze entire dependency tree for vulnerabilities and deprecated packages.
- * Uses OSV batch API for efficient vulnerability discovery, then fetches
- * full details only for packages with known vulnerabilities.
+ * Use the local snapshot in isolation. Only connected builds query OSV.
  */
-export const analyzeDependencyTree = defineCachedFunction(
+export async function analyzeDependencyTree(
+  name: string,
+  version: string,
+): Promise<VulnerabilityTreeResult> {
+  const config = useRuntimeConfig()
+  if (!config.public.airgap) return analyzeConnectedTree(name, version)
+
+  const { packages, issues, truncated, advisory } = await checkAirgapCoverage(
+    name,
+    version,
+    config.airgapAdvisoryPath,
+  )
+  const vulnerablePackages: PackageVulnerabilityInfo[] = []
+  const deprecatedPackages: DeprecatedPackageInfo[] = []
+  const totalCounts = { total: 0, critical: 0, high: 0, moderate: 0, low: 0 }
+  let failedQueries = issues.length
+  for (const { deprecated, advisory: match, ...pkg } of packages) {
+    if (deprecated) deprecatedPackages.push({ ...pkg, message: deprecated })
+    if (!match) failedQueries++
+    else if (match.counts.total) {
+      vulnerablePackages.push({ ...pkg, ...match })
+      for (const key of Object.keys(totalCounts) as Array<keyof typeof totalCounts>) {
+        totalCounts[key] += match.counts[key]
+      }
+    }
+  }
+  const result = {
+    package: name,
+    version,
+    vulnerablePackages,
+    deprecatedPackages,
+    totalCounts,
+    totalPackages: packages.length + issues.length,
+    failedQueries,
+    advisory,
+    truncated,
+  }
+  return result
+}
+
+const analyzeConnectedTree = defineCachedFunction(
   async (name: string, version: string): Promise<VulnerabilityTreeResult> => {
     // Resolve all packages in the tree with depth tracking
     const resolved = await resolveDependencyTree(name, version, { trackDepth: true })
@@ -367,6 +408,36 @@ export async function analyzeDirectDependencyHealth(
   dependencies: Record<string, string>,
 ): Promise<DirectDependencyHealthResult> {
   const entries = Object.entries(dependencies)
+  const config = useRuntimeConfig()
+  if (config.public.airgap) {
+    const snapshot = await loadAdvisorySnapshot(config.airgapAdvisoryPath)
+    const vulnerable: DirectDependencyHealthResult['vulnerable'] = {}
+    const deprecated: DirectDependencyHealthResult['deprecated'] = {}
+    const unknown: string[] = []
+    await mapWithConcurrency(
+      entries,
+      async ([key, range]) => {
+        const resolved = await resolveAirgapDependency(key, range)
+        if ('reason' in resolved) {
+          unknown.push(key)
+          return
+        }
+        const { name, version, manifest } = resolved
+        if (manifest.deprecated) deprecated[key] = { name, version, message: manifest.deprecated }
+        const match = matchAdvisories(snapshot, name, version)
+        if (!match) unknown.push(key)
+        else if (match.counts.total) vulnerable[key] = { name, version, counts: match.counts }
+      },
+      4,
+    )
+    const result = {
+      vulnerable,
+      deprecated,
+      unknown,
+      advisory: advisoryStatus(snapshot, Boolean(config.airgapAdvisoryPath)),
+    }
+    return result
+  }
   const resolved = await mapWithConcurrency(
     entries,
     async ([name, range]) => {
