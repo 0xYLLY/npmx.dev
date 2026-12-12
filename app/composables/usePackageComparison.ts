@@ -30,6 +30,7 @@ export interface PackageComparisonData {
     dependencyCount: number
   }
   analysis?: PackageAnalysisResponse
+  incompleteScan?: { failed: number; counts: VulnerabilityTreeResult['totalCounts'] }
   vulnerabilities?: {
     count: number
     severity: { critical: number; high: number; moderate: number; low: number }
@@ -195,15 +196,7 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
               exports: versionData.exports,
             })
 
-            // Vulnerabilities
-            let vulnsTotal: number = 0
-            let vulnsSeverity = { critical: 0, high: 0, moderate: 0, low: 0 }
-
-            if (vulns) {
-              const { total, ...severity } = vulns.totalCounts
-              vulnsTotal = total
-              vulnsSeverity = severity
-            }
+            const completeScan = vulns && !vulns.failedQueries && !vulns.truncated
 
             return {
               package: {
@@ -217,12 +210,12 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
               installSize: undefined, // Will be filled in second pass
               analysis: analysis ?? undefined,
               // Without a vulnerability scan, report no data rather than zero vulnerabilities
-              vulnerabilities: airgap
-                ? undefined
-                : {
-                    count: vulnsTotal,
-                    severity: vulnsSeverity,
-                  },
+              incompleteScan: vulns?.failedQueries
+                ? { failed: vulns.failedQueries, counts: vulns.totalCounts }
+                : undefined,
+              vulnerabilities: completeScan
+                ? { count: vulns.totalCounts.total, severity: vulns.totalCounts }
+                : undefined,
               metadata: {
                 license: pkg.license,
                 // Use version-specific publish time, NOT time.modified (which can be
@@ -517,6 +510,22 @@ function computeFacetValue(
       }
     }
     case 'vulnerabilities': {
+      if (data.incompleteScan) {
+        const { failed, counts } = data.incompleteScan
+        const warning = t('package.vulnerabilities.packages_failed', { count: failed })
+        const matches = counts.total
+          ? t('compare.facets.values.vulnerabilities_summary', {
+              count: counts.total,
+              critical: counts.critical,
+              high: counts.high,
+            })
+          : ''
+        return {
+          raw: null,
+          display: [matches, warning].filter(Boolean).join(' · '),
+          status: counts.high || counts.critical ? 'bad' : 'warning',
+        }
+      }
       if (!data.vulnerabilities) {
         if (isNoDependency)
           return {

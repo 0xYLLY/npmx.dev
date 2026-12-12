@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { assertValidPackageName } from '#shared/utils/npm'
-import { getDependencyCount } from '~/utils/npm/dependency-count'
+import { getDependencyCount, getTransitiveDependencyCount } from '~/utils/npm/dependency-count'
 
 const readmeHeader = useTemplateRef('readmeHeader')
 const isReadmeHeaderPinned = shallowRef(false)
@@ -377,17 +377,9 @@ const hasDependencies = computed(() => {
 const vulnCount = computed(() => vulnTree.value?.totalCounts?.total ?? 0)
 const hasVulnerabilities = computed(() => vulnCount.value > 0)
 
-// Total transitive dependencies count (from either vuln tree or install size)
-// Subtract 1 to exclude the root package itself
-const totalDepsCount = computed(() => {
-  if (vulnTree.value) {
-    return vulnTree.value.totalPackages ? vulnTree.value.totalPackages - 1 : 0
-  }
-  if (installSize.value) {
-    return installSize.value.dependencyCount
-  }
-  return null
-})
+const totalDepsCount = computed(() =>
+  getTransitiveDependencyCount(vulnTree.value, installSize.value?.dependencyCount),
+)
 
 const { repositoryUrl } = useRepositoryUrl(() => (airgap ? null : displayVersion.value))
 

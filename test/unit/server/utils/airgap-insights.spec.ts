@@ -1,3 +1,4 @@
+import { getTransitiveDependencyCount } from '~/utils/npm/dependency-count'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -143,13 +144,43 @@ describe('registry coverage', () => {
         },
       },
     }))
-    expect((await checkAirgapCoverage('root', '*', '')).truncated).toBe(true)
+    const tree = await analyzeDependencyTree('root', '*')
+    expect(tree.truncated).toBe(true)
+    expect(getTransitiveDependencyCount(tree, 300)).toBeNull()
     expect(fetchPackage).toHaveBeenCalledTimes(120)
     fetchPackage.mockClear().mockImplementation((name: string) => ({
       versions: { '1.0.0': { dependencies: { [`${name}-next`]: '*' } } },
     }))
     expect((await checkAirgapCoverage('root', '*', '')).truncated).toBe(true)
     expect(fetchPackage).toHaveBeenCalledTimes(13)
+  })
+
+  it('bypasses the endpoint cache across replacements of the same advisory file', async () => {
+    fetchPackage.mockImplementation(fixture)
+    const header = vi.fn()
+    vi.stubGlobal('setResponseHeader', header)
+    vi.stubGlobal('getRouterParam', () => 'root/v/1.0.0')
+    vi.stubGlobal('parsePackageParams', () => ({ rawPackageName: 'root', rawVersion: '1.0.0' }))
+    vi.stubGlobal('analyzeDependencyTree', analyzeDependencyTree)
+    vi.stubGlobal(
+      'defineCachedEventHandler',
+      (
+        handler: (event: unknown) => Promise<unknown>,
+        options: { shouldBypassCache: (event: unknown) => boolean },
+      ) => {
+        let cached: Promise<unknown> | undefined
+        return (event: unknown) =>
+          options.shouldBypassCache(event) ? handler(event) : (cached ??= handler(event))
+      },
+    )
+    const { default: handler } = await import('#server/api/registry/vulnerabilities/[...pkg].get')
+    await expect(handler({} as never)).resolves.toMatchObject({ totalCounts: { high: 2 } })
+    await writeFile(path, 'invalid')
+    await expect(handler({} as never)).resolves.toMatchObject({
+      advisory: { state: 'unavailable' },
+      totalCounts: { high: 0 },
+    })
+    expect(header).toHaveBeenCalledWith(expect.anything(), 'cache-control', 'no-store')
   })
 
   it('keeps deprecations and skips all OSV calls for both dependency health paths', async () => {
@@ -161,7 +192,10 @@ describe('registry coverage', () => {
     expect((await analyzeDirectDependencyHealth(deps)).vulnerable.alias?.counts.high).toBe(1)
     config.airgapAdvisoryPath = ''
     const unknown = await analyzeDependencyTree('root', '1.0.0')
-    expect(unknown.failedQueries).toBe(unknown.totalPackages)
+    expect(unknown.totalPackages).toBe(3)
+    expect(unknown.unresolvedPackages).toBeGreaterThan(0)
+    expect(unknown.failedQueries).toBe(unknown.totalPackages + unknown.unresolvedPackages!)
+    expect(getTransitiveDependencyCount(unknown)).toBeNull()
     expect(unknown.deprecatedPackages).toEqual(tree.deprecatedPackages)
     expect(await analyzeDirectDependencyHealth(deps)).toMatchObject({
       unknown: ['alias'],

@@ -161,14 +161,18 @@ const mobileLinks = computed<NavigationConfigWithGroups>(() => [
         external: false,
         iconClass: 'i-custom:a11y',
       },
-      {
-        name: 'Translation Status',
-        label: $t('translation_status.title'),
-        to: { name: 'translation-status' },
-        type: 'link',
-        external: false,
-        iconClass: 'i-lucide:languages',
-      },
+      ...(airgap
+        ? []
+        : [
+            {
+              name: 'Translation Status',
+              label: $t('translation_status.title'),
+              to: { name: 'translation-status' as const },
+              type: 'link' as const,
+              external: false,
+              iconClass: 'i-lucide:languages',
+            },
+          ]),
       {
         name: 'Brand',
         label: $t('footer.brand'),

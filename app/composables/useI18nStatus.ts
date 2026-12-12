@@ -12,6 +12,7 @@ export function useI18nStatus() {
   } = useFetch<I18nStatus>('/lunaria/status.json', {
     responseType: 'json',
     server: false,
+    immediate: !useRuntimeConfig().public.airgap,
     // Cache the result to avoid refetching on navigation
     getCachedData: (key, nuxtApp) => nuxtApp.payload.data[key] ?? nuxtApp.static.data[key],
   })
