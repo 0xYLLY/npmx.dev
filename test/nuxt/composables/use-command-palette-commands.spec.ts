@@ -282,12 +282,16 @@ describe('useCommandPaletteCommands', () => {
 
     await flatCommands.value.find(command => command.id === 'package-download')?.action?.()
 
-    expect(downloadPackageTarball).toHaveBeenCalledWith('vue', {
-      version: '3.4.0',
-      dist: {
-        tarball: 'https://registry.npmjs.org/vue/-/vue-3.4.0.tgz',
+    expect(downloadPackageTarball).toHaveBeenCalledWith(
+      'vue',
+      {
+        version: '3.4.0',
+        dist: {
+          tarball: 'https://registry.npmjs.org/vue/-/vue-3.4.0.tgz',
+        },
       },
-    })
+      { airgap: false },
+    )
     expect(commandPalette.isOpen.value).toBe(false)
 
     wrapper.unmount()

@@ -1,5 +1,5 @@
 import { JSDELIVR_PATH } from '../outbound'
-import { buildFileNodes, contentTypeFor, parseCdnPath } from '../tarball'
+import { contentTypeFor, parseCdnPath } from '../tarball'
 import { getPackageFiles } from './package-files'
 
 /**
@@ -19,7 +19,7 @@ export default defineEventHandler(async event => {
   const request = parseCdnPath(cdnPath ?? dataPath ?? '')
   if (!request) throw createError({ statusCode: 404, message: 'Not found' })
 
-  const { version, files } = await getPackageFiles(request.name, request.specifier)
+  const { version, files, listing } = await getPackageFiles(request.name, request.specifier)
 
   if (dataPath !== undefined) {
     return {
@@ -27,7 +27,7 @@ export default defineEventHandler(async event => {
       name: request.name,
       version,
       default: null,
-      files: buildFileNodes(files),
+      files: listing(),
     }
   }
 
@@ -38,6 +38,9 @@ export default defineEventHandler(async event => {
     headers: {
       'content-type': contentTypeFor(request.file),
       'content-length': String(content.length),
+      // Package files are served from npmx's own origin, so they must not run as pages.
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      'x-content-type-options': 'nosniff',
     },
   })
 })

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { downloadPackageTarball } from '~/utils/package-download'
+import { downloadPackageTarball, packageDownloadPath } from '~/utils/package-download'
 
 describe('downloadPackageTarball', () => {
   let originalCreateObjectURL!: typeof URL.createObjectURL
@@ -113,6 +113,58 @@ describe('downloadPackageTarball', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled()
     expect(URL.revokeObjectURL).not.toHaveBeenCalled()
     expect(consoleError).toHaveBeenCalled()
+  })
+
+  it('downloads through the same-origin route when air-gapped', async () => {
+    const blob = new Blob(['package'])
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => blob })))
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => 'blob:download'),
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    })
+
+    const started = await downloadPackageTarball(
+      '@scope/pkg',
+      {
+        version: '1.2.3',
+        dist: { tarball: 'https://registry.internal/@scope/pkg/-/pkg-1.2.3.tgz' },
+      },
+      { airgap: true },
+    )
+
+    const anchor = appendSpy.mock.calls[0]?.[0] as HTMLAnchorElement
+    expect(started).toBe(true)
+    expect(fetch).toHaveBeenCalledWith('/_download/%40scope/pkg/v/1.2.3')
+    expect(anchor.href).toBe('blob:download')
+    expect(anchor.download).toBe('@scope__pkg-1.2.3.tgz')
+  })
+
+  it('does not save anything when an air-gapped download fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 502 })))
+
+    const started = await downloadPackageTarball(
+      'vue',
+      { version: '3.5.0', dist: { tarball: 'https://registry.internal/vue/-/vue-3.5.0.tgz' } },
+      { airgap: true },
+    )
+
+    expect(started).toBe(false)
+    expect(appendSpy).not.toHaveBeenCalled()
+    expect(clickSpy).not.toHaveBeenCalled()
+  })
+
+  it('builds download paths with encoded name segments and version', () => {
+    expect(packageDownloadPath('vue', '3.5.0')).toBe('/_download/vue/v/3.5.0')
+    expect(packageDownloadPath('@scope/pkg', '1.0.0+build')).toBe(
+      '/_download/%40scope/pkg/v/1.0.0%2Bbuild',
+    )
   })
 
   it('returns early when the version has no tarball URL', async () => {
