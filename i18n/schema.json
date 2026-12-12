@@ -196,6 +196,24 @@
         "rate_limited": {
           "type": "string"
         },
+        "catalog_error": {
+          "type": "string"
+        },
+        "catalog_partial": {
+          "type": "string"
+        },
+        "catalog_continue": {
+          "type": "string"
+        },
+        "catalog_limited": {
+          "type": "string"
+        },
+        "inventory_date": {
+          "type": "string"
+        },
+        "inventory_stale": {
+          "type": "string"
+        },
         "title": {
           "type": "string"
         },

@@ -1,4 +1,4 @@
-import type { SearchIndexEntry, SearchMatch, SearchPage } from './search'
+import type { SearchIndexEntry, SearchPage } from './search'
 import { toSearchResult } from './search'
 
 /**
@@ -15,7 +15,7 @@ export type Availability = SearchIndexEntry | null
 export interface AvailabilityStore {
   /** The remembered answer, or `undefined` when there is none or it has expired. */
   get(name: string): Promise<Availability | undefined>
-  /** Asks the registry and remembers the answer. `undefined` when the registry can't be reached. */
+  /** Registry failures propagate and must never become negative cache entries. */
   check(name: string): Promise<Availability | undefined>
 }
 
@@ -26,7 +26,7 @@ export interface AvailabilityRecord {
 }
 
 export function isFresh(record: AvailabilityRecord, now: number, ttlMs: number): boolean {
-  return now - record.checkedAt < ttlMs
+  return record.checkedAt <= now && now - record.checkedAt < ttlMs
 }
 
 export interface AvailablePageOptions {
@@ -36,53 +36,65 @@ export interface AvailablePageOptions {
   maxChecks: number
   /** How many packages are looked up at the same time. */
   concurrency: number
+  continuation?: string
 }
 
 /**
- * Builds one page of results from ranked matches, leaving out packages the
- * registry doesn't have. Version, description, and dates come from the registry.
- *
- * Packages that couldn't be checked, because the registry is unreachable or
- * `maxChecks` ran out, are listed with their index data. `total` counts the
- * matches not yet known to be missing, so it shrinks as more are checked.
+ * A cursor counts both ranked candidates examined and confirmed packages.
+ * This lets a sparse search advance even across a page with zero hits, while
+ * keeping npm's `from` offset relative to confirmed packages only.
  */
 export async function availablePage(
-  matches: readonly SearchMatch[],
+  matches: readonly { entry: { name: string }; score: number }[],
   store: AvailabilityStore,
-  { from, size, maxChecks, concurrency }: AvailablePageOptions,
+  { from, size, maxChecks, concurrency, continuation }: AvailablePageOptions,
 ): Promise<SearchPage> {
-  const available: SearchMatch[] = []
-  let missing = 0
+  const results: SearchPage['results'] = []
+  const [start = 0, confirmed = 0] = continuation?.split('.').map(Number) ?? []
+  let index = 0
+  let total = 0
+  if (
+    Number.isSafeInteger(start) &&
+    Number.isSafeInteger(confirmed) &&
+    confirmed >= 0 &&
+    confirmed <= start &&
+    start <= matches.length
+  ) {
+    index = start
+    total = confirmed
+  }
+  // Bound disk reads too, even if a very large warm cache contains only misses.
+  const end = Math.min(matches.length, index + maxChecks * 10)
   let checksLeft = maxChecks
 
-  for (let index = 0; index < matches.length && available.length < from + size;) {
-    const batch = matches.slice(index, index + concurrency)
-    index += batch.length
-
+  scan: while (index < end && results.length < size) {
+    const width = index === 0 ? Math.min(concurrency, from + size) : concurrency
+    const batch = matches.slice(index, Math.min(index + width, end))
+    const known = await Promise.all(batch.map(({ entry }) => store.get(entry.name)))
+    // Allocate checks in rank order, independent of disk read completion order.
     const answers = await Promise.all(
-      batch.map(async ({ entry }) => {
-        const known = await store.get(entry.name)
-        if (known !== undefined || checksLeft <= 0) return known
-        checksLeft -= 1
+      batch.map(({ entry }, position) => {
+        if (known[position] !== undefined || checksLeft <= 0) return known[position]
+        checksLeft--
         return store.check(entry.name)
       }),
     )
 
     for (const [position, answer] of answers.entries()) {
-      const match = batch[position]!
-      if (answer === null) missing += 1
-      else if (answer === undefined) available.push(match)
-      else {
-        const entry = { ...answer, weeklyDownloads: match.entry.weeklyDownloads }
-        available.push({ entry, score: match.score })
+      if (answer === undefined) break scan
+      index++
+      if (answer === null) continue
+      total++
+      if (total > from) {
+        results.push(toSearchResult(answer, batch[position]!.score))
+        if (results.length >= size) break scan
       }
     }
   }
 
   return {
-    results: available
-      .slice(from, from + size)
-      .map(({ entry, score }) => toSearchResult(entry, score)),
-    total: matches.length - missing,
+    results,
+    total,
+    continuation: index < matches.length ? `${index}.${total}` : undefined,
   }
 }

@@ -1,21 +1,65 @@
 import type { NpmSearchResult, Packument } from '#shared/types/npm-registry'
+import * as v from 'valibot'
 
 /**
- * Package search for air-gapped builds, over an index of popular packages
- * bundled at build time.
+ * Search an authoritative registry inventory or the bundled public index.
  */
 
-/** One package in the bundled search index. */
+export const PACKAGE_NAME = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i
+const timestamp = v.pipe(
+  v.string(),
+  v.isoTimestamp(),
+  v.check(value => Number.isFinite(Date.parse(value))),
+)
+const release = v.pipe(v.string(), v.nonEmpty(), v.maxLength(256), v.regex(/^[\w.+-]+$/))
+const terms = v.array(v.pipe(v.string(), v.nonEmpty()))
+
+export const inventorySchema = v.object({
+  schemaVersion: v.literal(1),
+  updatedAt: timestamp,
+  packages: v.pipe(
+    v.array(
+      v.object({
+        name: v.pipe(v.string(), v.maxLength(214), v.regex(PACKAGE_NAME)),
+        version: release,
+        versions: v.optional(v.array(release)),
+        modified: v.optional(timestamp),
+        description: v.optional(v.string(), ''),
+        keywords: v.optional(terms, []),
+        maintainers: v.optional(terms, []),
+      }),
+    ),
+    v.check(
+      packages => new Set(packages.map(pkg => pkg.name.toLowerCase())).size === packages.length,
+    ),
+  ),
+})
+
+export interface InventoryStatus {
+  state: 'disabled' | 'ready' | 'stale' | 'unavailable'
+  count: number
+  updatedAt: string | null
+}
+
+export interface CatalogMetadata {
+  inventory: InventoryStatus
+  continuation?: string
+  suggestions: { type: 'org' | 'user'; name: string; exists: boolean }[]
+}
+
+/** One package in the bundled search index or registry inventory. */
 export interface SearchIndexEntry {
   name: string
   version: string
+  versions?: string[]
+  maintainers?: string[]
   description: string
   keywords: string[]
   /** ISO 8601 date of the last publish. */
-  modified: string
+  modified?: string
   homepage?: string
   repository?: string
-  weeklyDownloads: number
+  weeklyDownloads?: number
 }
 
 /** Subset of an Algolia npm-search record used to build the index. */
@@ -59,7 +103,9 @@ export function packumentToSearchIndexEntry(packument: Packument): SearchIndexEn
     modified: packument.time?.[version] ?? packument.time?.modified ?? '',
     homepage: packument.homepage,
     repository: typeof repository === 'string' ? repository : repository?.url,
-    weeklyDownloads: 0,
+    maintainers: (packument.maintainers ?? manifest?.maintainers ?? []).flatMap(
+      person => person.name || [],
+    ),
   }
 }
 
@@ -70,12 +116,11 @@ export function toSearchResult(entry: SearchIndexEntry, searchScore: number): Np
       version: entry.version,
       description: entry.description,
       keywords: entry.keywords,
-      date: entry.modified,
+      date: entry.modified ?? '',
       links: { homepage: entry.homepage, repository: entry.repository },
-      maintainers: [],
+      maintainers: entry.maintainers?.map(name => ({ name })) ?? [],
     },
     searchScore,
-    downloads: { weekly: entry.weeklyDownloads },
     updated: entry.modified,
   }
 }
@@ -83,7 +128,10 @@ export function toSearchResult(entry: SearchIndexEntry, searchScore: number): Np
 interface ParsedQuery {
   terms: string[]
   keywords: string[]
-  /** Qualifiers the index can't answer, such as `maintainer:`. */
+  maintainer?: string
+  scope?: string
+  version?: string
+  exact?: string
   unsupported: boolean
 }
 
@@ -94,8 +142,16 @@ function parseQuery(text: string): ParsedQuery {
     const qualifier = colon > 0 ? token.slice(0, colon) : ''
     const value = token.slice(colon + 1)
     if (qualifier === 'keywords') parsed.keywords.push(...value.split(',').filter(Boolean))
+    else if (qualifier === 'maintainer') parsed.maintainer = value
+    else if (qualifier === 'scope') parsed.scope = value.replace(/^@/, '')
+    else if (qualifier === 'version') parsed.version = value
     else if (qualifier) parsed.unsupported = true
-    else parsed.terms.push(token)
+    else if (token.startsWith('~')) parsed.maintainer = token.slice(1)
+    else if (token.lastIndexOf('@') > 0) {
+      const at = token.lastIndexOf('@')
+      parsed.exact = token.slice(0, at)
+      parsed.version = token.slice(at + 1)
+    } else parsed.terms.push(token)
   }
   return parsed
 }
@@ -103,6 +159,16 @@ function parseQuery(text: string): ParsedQuery {
 /** Text relevance of an entry, or 0 when a term doesn't match anywhere. */
 function relevance(entry: SearchIndexEntry, query: ParsedQuery, fullText: string): number {
   const name = entry.name.toLowerCase()
+  if (query.exact && query.exact !== name) return 0
+  if (query.scope && !name.startsWith(`@${query.scope}/`)) return 0
+  if (query.maintainer && !entry.maintainers?.some(user => user.toLowerCase() === query.maintainer))
+    return 0
+  if (
+    query.version &&
+    entry.version.toLowerCase() !== query.version &&
+    !entry.versions?.some(version => version.toLowerCase() === query.version)
+  )
+    return 0
   const keywords = entry.keywords.map(keyword => keyword.toLowerCase())
   if (query.keywords.some(keyword => !keywords.includes(keyword))) return 0
 
@@ -129,6 +195,7 @@ function relevance(entry: SearchIndexEntry, query: ParsedQuery, fullText: string
 export interface SearchPage {
   results: NpmSearchResult[]
   total: number
+  continuation?: string
 }
 
 /** An index entry that matches a query, with its ranking score. */
@@ -143,17 +210,37 @@ export interface SearchMatch {
  */
 export function rankIndex(entries: readonly SearchIndexEntry[], text: string): SearchMatch[] {
   const query = parseQuery(text)
-  if (query.unsupported || (!query.terms.length && !query.keywords.length)) return []
+  if (
+    query.unsupported ||
+    !(
+      query.terms.length ||
+      query.keywords.length ||
+      query.scope ||
+      query.maintainer ||
+      query.version ||
+      query.exact
+    )
+  )
+    return []
 
   const fullText = query.terms.join(' ')
   const matches: SearchMatch[] = []
   for (const entry of entries) {
     const score = relevance(entry, query, fullText)
     if (score > 0) {
-      matches.push({ entry, score: score * (1 + Math.log10(entry.weeklyDownloads + 1) / 4) })
+      const exact = entry.name.toLowerCase() === fullText
+      matches.push({
+        entry,
+        score: exact
+          ? Number.MAX_SAFE_INTEGER
+          : score * (1 + Math.log10((entry.weeklyDownloads ?? 0) + 1) / 4),
+      })
     }
   }
-  return matches.sort((a, b) => b.score - a.score)
+  return matches.sort(
+    (a, b) =>
+      b.score - a.score || (a.entry.name < b.entry.name ? -1 : a.entry.name > b.entry.name ? 1 : 0),
+  )
 }
 
 /** One page of the ranked matches for a query. */

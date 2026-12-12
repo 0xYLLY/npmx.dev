@@ -100,7 +100,7 @@ describe('packumentToSearchIndexEntry', () => {
       keywords: ['internal'],
       modified: '2026-02-02T00:00:00.000Z',
       repository: 'https://git.example.com/internal',
-      weeklyDownloads: 0,
+      maintainers: [],
     })
   })
 })

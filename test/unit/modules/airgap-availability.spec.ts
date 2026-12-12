@@ -8,7 +8,10 @@ import {
   type AvailabilityStore,
 } from '../../../modules/runtime/airgap/availability'
 import type { SearchIndexEntry, SearchMatch } from '../../../modules/runtime/airgap/search'
-import { createAvailabilityStore } from '../../../modules/runtime/airgap/server/availability-store'
+import {
+  createAvailabilityStore,
+  type AvailabilityStoreOptions,
+} from '../../../modules/runtime/airgap/server/availability-store'
 
 function entry(name: string, extra: Partial<SearchIndexEntry> = {}): SearchIndexEntry {
   return {
@@ -55,13 +58,13 @@ describe('availablePage', () => {
     expect(page.total).toBe(2)
   })
 
-  it('shows the registry version and keeps the index download count', async () => {
+  it('shows the registry version without public download estimates', async () => {
     const { store } = fakeStore({ a: entry('a', { version: '0.9.0', weeklyDownloads: 0 }) })
 
     const page = await availablePage(matches('a'), store, options)
 
     expect(page.results[0]?.package.version).toBe('0.9.0')
-    expect(page.results[0]?.downloads.weekly).toBe(100)
+    expect(page.results[0]?.downloads).toBeUndefined()
   })
 
   it('fills the page past missing packages and stops once it is full', async () => {
@@ -97,8 +100,8 @@ describe('availablePage', () => {
     expect(checked).toEqual(['c'])
   })
 
-  it('lists packages it could not check', async () => {
-    const { store, checked } = fakeStore({ a: undefined, b: null, c: entry('c') })
+  it('resumes after an entirely missing batch without listing unchecked packages', async () => {
+    const { store, checked } = fakeStore({ a: null, b: null, c: entry('c') })
 
     const page = await availablePage(matches('a', 'b', 'c'), store, {
       ...options,
@@ -107,7 +110,16 @@ describe('availablePage', () => {
     })
 
     expect(checked).toEqual(['a', 'b'])
-    expect(names(page)).toEqual(['a', 'c'])
+    expect(names(page)).toEqual([])
+    expect(page.total).toBe(0)
+    expect(page.continuation).toBeDefined()
+    const next = await availablePage(matches('a', 'b', 'c'), store, {
+      ...options,
+      continuation: page.continuation,
+    })
+    expect(names(next)).toEqual(['c'])
+    expect(next.continuation).toBeUndefined()
+    expect(checked).toEqual(['a', 'b', 'c'])
   })
 })
 
@@ -126,10 +138,36 @@ function registry(packages: Record<string, Availability | undefined>) {
   return { lookup, calls }
 }
 
+function makeStore(config: Omit<AvailabilityStoreOptions, 'registryUrl'>) {
+  return createAvailabilityStore({ ...config, registryUrl: 'https://registry.example' })
+}
+
 describe('createAvailabilityStore', () => {
+  it('isolates persistent records and expires misses before hits', async () => {
+    const dir = await temporaryDir()
+    let now = 0
+    const config = {
+      dir,
+      ttlMs: 1000,
+      negativeTtlMs: 100,
+      now: () => now,
+      ...registry({ a: entry('a'), b: null }),
+    }
+    const first = makeStore(config)
+    await first.check('a')
+    await first.check('b')
+    const other = createAvailabilityStore({ ...config, registryUrl: 'https://other.example' })
+    expect(await other.get('a')).toBeUndefined()
+    expect(await other.get('b')).toBeUndefined()
+    now = 100
+    const second = makeStore(config)
+    expect(await second.get('a')).toMatchObject({ name: 'a' })
+    expect(await second.get('b')).toBeUndefined()
+  })
+
   it('remembers answers, including missing packages', async () => {
     const { lookup, calls } = registry({ 'a': entry('a'), '@scope/b': null })
-    const store = createAvailabilityStore({ dir: await temporaryDir(), ttlMs: 1000, lookup })
+    const store = makeStore({ dir: await temporaryDir(), ttlMs: 1000, lookup })
 
     expect(await store.get('a')).toBeUndefined()
     expect(await store.check('a')).toEqual(entry('a'))
@@ -142,19 +180,19 @@ describe('createAvailabilityStore', () => {
 
   it('shares answers with another server using the same directory', async () => {
     const dir = await temporaryDir()
-    const first = createAvailabilityStore({ dir, ttlMs: 1000, ...registry({ a: entry('a') }) })
-    const second = createAvailabilityStore({ dir, ttlMs: 1000, ...registry({}) })
+    const first = makeStore({ dir, ttlMs: 1000, ...registry({ a: entry('a') }) })
+    const second = makeStore({ dir, ttlMs: 1000, ...registry({}) })
 
     await first.check('a')
 
     expect(await second.get('a')).toEqual(entry('a'))
-    expect((await readdir(dir)).filter(file => file.endsWith('.tmp'))).toEqual([])
+    expect((await readdir(dir, { recursive: true })).filter(file => file.endsWith('.tmp'))).toEqual([])
   })
 
   it('forgets answers older than the time to live', async () => {
     let now = 0
     const { lookup } = registry({ a: entry('a') })
-    const store = createAvailabilityStore({
+    const store = makeStore({
       dir: await temporaryDir(),
       ttlMs: 1000,
       lookup,
@@ -170,7 +208,7 @@ describe('createAvailabilityStore', () => {
 
   it('does not remember a failed lookup', async () => {
     const { lookup, calls } = registry({ a: undefined })
-    const store = createAvailabilityStore({ dir: await temporaryDir(), ttlMs: 1000, lookup })
+    const store = makeStore({ dir: await temporaryDir(), ttlMs: 1000, lookup })
 
     expect(await store.check('a')).toBeUndefined()
     expect(await store.get('a')).toBeUndefined()
@@ -180,7 +218,7 @@ describe('createAvailabilityStore', () => {
 
   it('asks the registry once for simultaneous checks of the same package', async () => {
     const { lookup, calls } = registry({ a: entry('a') })
-    const store = createAvailabilityStore({ dir: await temporaryDir(), ttlMs: 1000, lookup })
+    const store = makeStore({ dir: await temporaryDir(), ttlMs: 1000, lookup })
 
     await Promise.all([store.check('a'), store.check('a')])
 
@@ -189,8 +227,10 @@ describe('createAvailabilityStore', () => {
 
   it('ignores a record it cannot read', async () => {
     const dir = await temporaryDir()
-    await writeFile(join(dir, 'a.json'), '{"checkedAt":')
-    const store = createAvailabilityStore({ dir, ttlMs: 1000, ...registry({}) })
+    await makeStore({ dir, ttlMs: 1000, ...registry({ a: entry('a') }) }).check('a')
+    const file = (await readdir(dir, { recursive: true })).find(file => file.endsWith('.json'))
+    await writeFile(join(dir, file!), '{"checkedAt":')
+    const store = makeStore({ dir, ttlMs: 1000, ...registry({}) })
 
     expect(await store.get('a')).toBeUndefined()
   })
@@ -200,7 +240,7 @@ describe('createAvailabilityStore', () => {
     const blocked = join(dir, 'file')
     await writeFile(blocked, '')
     const { lookup } = registry({ a: entry('a') })
-    const store = createAvailabilityStore({ dir: join(blocked, 'nested'), ttlMs: 1000, lookup })
+    const store = makeStore({ dir: join(blocked, 'nested'), ttlMs: 1000, lookup })
 
     expect(await store.check('a')).toEqual(entry('a'))
     expect(await store.get('a')).toEqual(entry('a'))
