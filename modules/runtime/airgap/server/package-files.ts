@@ -76,8 +76,9 @@ export async function getPackument(name: string): Promise<Packument> {
  */
 export async function fetchVerifiedTarball(
   manifest: Pick<PackumentVersion, 'dist'>,
-): Promise<ReadableStream<Uint8Array>> {
+): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> {
   const { maxCompressedBytes } = DEFAULT_ARCHIVE_LIMITS
+  const verifier = verifyTarball(manifest.dist, maxCompressedBytes)
   const response = await registryFetch(manifest.dist.tarball).catch(() => {
     throw createError({ statusCode: 502, message: 'Tarball request failed' })
   })
@@ -92,7 +93,7 @@ export async function fetchVerifiedTarball(
     await response.body.cancel()
     throw createError({ statusCode: 413, message: 'Tarball is too large' })
   }
-  return response.body.pipeThrough(verifyTarball(manifest.dist, maxCompressedBytes))
+  return response.body.pipeThrough(verifier)
 }
 
 async function extract(manifest: PackumentVersion): Promise<PackageFiles> {

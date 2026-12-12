@@ -75,10 +75,10 @@ function gzip(data: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 /** Streams `data` in chunks, recording whether the consumer cancelled it. */
-function streamOf(data: Uint8Array, chunkSize = 1000) {
+function streamOf(data: Uint8Array<ArrayBuffer>, chunkSize = 1000) {
   const state = { cancelled: false }
   let offset = 0
-  const stream = new ReadableStream<Uint8Array>({
+  const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
     pull(controller) {
       if (offset >= data.length) return controller.close()
       controller.enqueue(data.slice(offset, offset + chunkSize))
@@ -258,9 +258,8 @@ describe('verifyTarball', () => {
     await expect(readAll(verified)).rejects.toMatchObject({ reason: 'integrity' })
   })
 
-  it('fails when the version has no digest', async () => {
-    const verified = streamOf(data).stream.pipeThrough(verifyTarball({}, data.length))
-    await expect(readAll(verified)).rejects.toMatchObject({ reason: 'integrity' })
+  it('rejects a missing digest before downloading any bytes', () => {
+    expect(() => verifyTarball({}, data.length)).toThrow('Package version has no tarball digest')
   })
 
   it('fails once the tarball exceeds the size limit', async () => {
@@ -295,7 +294,7 @@ describe('createTaskLimiter', () => {
       })
 
     const running = [run(task), run(task), run(task)]
-    await expect(run(task)).rejects.toThrow()
+    await expect(run(task)).rejects.toThrow('Too many tasks queued')
     await Promise.resolve()
     expect(releases).toHaveLength(2)
 

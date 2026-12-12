@@ -48,10 +48,17 @@ it.each([true, false])('guards OAuth startup and routes when airgap=%s', async a
     '/api/atproto/pds-users',
     '/api/social/like',
     '/api/leaderboard/likes',
+    '/api/registry/badge/vulnerabilities/demo',
+    '/api/registry/badge/downloads-week/demo',
+    '/oauth-client-metadata.json',
+    '/.well-known/jwks.json',
   ]) {
-    const run = () => guard(path as never)
-    if (airgap) expect(run).toThrow('Unavailable')
-    else expect(run()).toBeUndefined()
+    const [result] = await Promise.allSettled([Promise.resolve().then(() => guard(path as never))])
+    expect(result).toMatchObject(
+      airgap
+        ? { status: 'rejected', reason: { statusCode: 404 } }
+        : { status: 'fulfilled', value: undefined },
+    )
   }
   expect(guard('/api/registry/package-meta/demo' as never)).toBeUndefined()
 })

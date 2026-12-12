@@ -1072,9 +1072,7 @@ describe('resolveScatterAxisFacet', () => {
   it('defaults to downloads and install size when available', () => {
     const available: ComparisonFacet[] = ['downloads', 'installSize', 'dependencies']
     expect(resolveScatterAxisFacet(undefined, available, SCATTER_X_AXIS_FACETS)).toBe('downloads')
-    expect(resolveScatterAxisFacet(undefined, available, SCATTER_Y_AXIS_FACETS)).toBe(
-      'installSize',
-    )
+    expect(resolveScatterAxisFacet(undefined, available, SCATTER_Y_AXIS_FACETS)).toBe('installSize')
   })
 
   it('falls back when downloads are hidden', () => {

@@ -72,7 +72,7 @@ describe('outbound fetch plugins', () => {
     expect(new Headers(options?.headers).get('accept')).toBe('test')
     controller.abort()
     expect(options?.signal?.aborted).toBe(true)
-    await expect(fetch(request)).rejects.toThrow()
+    await expect(fetch(request)).rejects.toMatchObject({ name: 'AbortError' })
     await expect(fetch(registry)).rejects.toThrow('blocked')
     expect(localFetch).toHaveBeenCalledTimes(1)
     expect(network).not.toHaveBeenCalled()

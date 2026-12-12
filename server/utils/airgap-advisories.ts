@@ -8,7 +8,7 @@ const MAX_BYTES = 16 * 1024 * 1024
 const WEEK = 7 * 24 * 60 * 60 * 1000
 
 const advisorySchema = v.strictObject({
-  id: v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/)),
+  id: v.pipe(v.string(), v.regex(/^[a-z0-9][\w.-]{0,99}$/i)),
   range: v.pipe(
     v.string(),
     v.trim(),

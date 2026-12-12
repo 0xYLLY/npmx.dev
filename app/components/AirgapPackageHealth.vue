@@ -1,13 +1,6 @@
-<i18n src="../../i18n/airgap.en.json" locale="en" />
-
 <script setup lang="ts">
 const props = defineProps<{ packageName?: string; version?: string }>()
-const { t } = useI18n({
-  useScope: 'local',
-  fallbackLocale: 'en',
-  fallbackWarn: false,
-  missingWarn: false,
-})
+const { t } = useI18n()
 const name = ref('')
 const tag = ref('')
 const body = computed(() => ({

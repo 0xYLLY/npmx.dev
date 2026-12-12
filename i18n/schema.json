@@ -5827,6 +5827,141 @@
       },
       "additionalProperties": false
     },
+    "airgap": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "refresh": {
+          "type": "string"
+        },
+        "loading": {
+          "type": "string"
+        },
+        "status_error": {
+          "type": "string"
+        },
+        "registry": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        },
+        "inventory": {
+          "type": "string"
+        },
+        "snapshot": {
+          "type": "string"
+        },
+        "ping_hint": {
+          "type": "string"
+        },
+        "ready": {
+          "type": "string"
+        },
+        "stale": {
+          "type": "string"
+        },
+        "disabled": {
+          "type": "string"
+        },
+        "unavailable": {
+          "type": "string"
+        },
+        "readable": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "string"
+        },
+        "unsupported_ping": {
+          "type": "string"
+        },
+        "denied": {
+          "type": "string"
+        },
+        "unreachable": {
+          "type": "string"
+        },
+        "inventory_count": {
+          "type": "string"
+        },
+        "advisory_count": {
+          "type": "string"
+        },
+        "coverage": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "check": {
+          "type": "string"
+        },
+        "check_error": {
+          "type": "string"
+        },
+        "limited": {
+          "type": "string"
+        },
+        "resolved": {
+          "type": "string"
+        },
+        "issues": {
+          "type": "string"
+        },
+        "advisories": {
+          "type": "string"
+        },
+        "unknown": {
+          "type": "string"
+        },
+        "stale_warning": {
+          "type": "string"
+        },
+        "missing": {
+          "type": "string"
+        },
+        "missing_version": {
+          "type": "string"
+        },
+        "unsupported": {
+          "type": "string"
+        },
+        "optional": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "deprecated": {
+          "type": "string"
+        },
+        "fixed": {
+          "type": "string"
+        },
+        "versions": {
+          "type": "string"
+        },
+        "uncovered": {
+          "type": "string"
+        },
+        "no_matches": {
+          "type": "string"
+        },
+        "dashboard": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
     "$schema": {
       "type": "string"
     }

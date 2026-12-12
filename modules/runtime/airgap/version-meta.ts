@@ -46,6 +46,7 @@ export function getVersionMeta(packument: Packument, version: string): PackageVe
     engines: manifest?.engines,
     deprecated: manifest?.deprecated,
     provenance: !!manifest?.dist?.attestations?.provenance,
+    // oxlint-disable-next-line eslint/no-underscore-dangle -- npm's manifest field
     trustedPublisher: !!manifest?._npmUser?.trustedPublisher,
     integrity: manifest?.dist?.integrity,
   }

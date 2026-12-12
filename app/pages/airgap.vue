@@ -1,16 +1,9 @@
-<i18n src="../../i18n/airgap.en.json" locale="en" />
-
 <script setup lang="ts">
 definePageMeta({
   validate: () => useRuntimeConfig().public.airgap,
 })
 
-const { t } = useI18n({
-  useScope: 'local',
-  fallbackLocale: 'en',
-  fallbackWarn: false,
-  missingWarn: false,
-})
+const { t } = useI18n()
 useSeoMeta({ title: () => t('airgap.title'), robots: 'noindex' })
 const { data, status, refresh } = useFetch('/api/airgap/status', { server: false })
 

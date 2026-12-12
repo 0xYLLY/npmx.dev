@@ -195,6 +195,31 @@ describe('registry client', () => {
   })
 })
 
+async function proxy() {
+  vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
+  vi.stubGlobal('getRequestURL', (event: { url: URL }) => event.url)
+  vi.stubGlobal('getRequestHeader', (event: { accept?: string }) => event.accept)
+  vi.stubGlobal('setResponseHeader', vi.fn())
+  vi.stubGlobal(
+    'defineCachedFunction',
+    (
+      load: (...args: unknown[]) => Promise<unknown>,
+      options: { getKey: (...args: unknown[]) => string },
+    ) => {
+      const cache = new Map<string, unknown>()
+      return async (...args: unknown[]) => {
+        const key = options.getKey(...args)
+        if (!cache.has(key)) cache.set(key, await load(...args))
+        return cache.get(key)
+      }
+    },
+  )
+  const { default: handler } =
+    await import('../../../modules/runtime/airgap/server/registry-proxy.get')
+  return (path: string, accept?: string) =>
+    handler({ url: new URL(`https://app.example/_registry${path}`), accept } as never)
+}
+
 describe('registry proxy', () => {
   const metadata = {
     'name': '@scope/pkg',
@@ -202,31 +227,6 @@ describe('registry proxy', () => {
     'dist-tags': { latest: '1.0.0' },
   }
   const abbreviated = 'application/vnd.npm.install-v1+json'
-
-  async function proxy() {
-    vi.stubGlobal('defineEventHandler', (handler: unknown) => handler)
-    vi.stubGlobal('getRequestURL', (event: { url: URL }) => event.url)
-    vi.stubGlobal('getRequestHeader', (event: { accept?: string }) => event.accept)
-    vi.stubGlobal('setResponseHeader', vi.fn())
-    vi.stubGlobal(
-      'defineCachedFunction',
-      (
-        load: (...args: unknown[]) => Promise<unknown>,
-        options: { getKey: (...args: unknown[]) => string },
-      ) => {
-        const cache = new Map<string, unknown>()
-        return async (...args: unknown[]) => {
-          const key = options.getKey(...args)
-          if (!cache.has(key)) cache.set(key, await load(...args))
-          return cache.get(key)
-        }
-      },
-    )
-    const { default: handler } =
-      await import('../../../modules/runtime/airgap/server/registry-proxy.get')
-    return (path: string, accept?: string) =>
-      handler({ url: new URL(`https://app.example/_registry${path}`), accept } as never)
-  }
 
   it('separates install and full metadata while sharing scoped spellings and local version reads', async () => {
     const get = await proxy()

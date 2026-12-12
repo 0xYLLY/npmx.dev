@@ -68,7 +68,7 @@ describe('offline advisory coverage', () => {
         }),
       ),
     ]) {
-      expect(() => parseAdvisorySnapshot({ ...snapshot, ...changes })).toThrow()
+      expect(() => parseAdvisorySnapshot({ ...snapshot, ...changes })).toThrow(/invalid|duplicate/i)
     }
   })
 })

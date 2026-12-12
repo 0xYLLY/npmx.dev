@@ -42,8 +42,10 @@ const canShowTrends = computed(() => !airgap && uniqueBasePackages.value.length 
 const isVersionComparisonComputed = computed(() => isVersionComparison(packages.value))
 
 // Facet selection and info; package-level facets are hidden in version comparisons
-const { selectedFacets, selectAll, deselectAll, isAllSelected, isNoneSelected } =
-  useFacetSelection('facets', { versionComparison: isVersionComparisonComputed })
+const { selectedFacets, selectAll, deselectAll, isAllSelected, isNoneSelected } = useFacetSelection(
+  'facets',
+  { versionComparison: isVersionComparisonComputed },
+)
 
 // Fetch comparison data
 const { packagesData, status, getFacetValues, isFacetLoading, isColumnLoading } =

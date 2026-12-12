@@ -1,5 +1,14 @@
 import type { CachedFetchResult } from '#shared/utils/fetch-cache-config'
 
+const defaultFetch: CachedFetchFunction = async <T = unknown>(
+  url: string,
+  options: Parameters<typeof $fetch>[1] = {},
+  _ttl: number = FETCH_CACHE_DEFAULT_TTL,
+): Promise<CachedFetchResult<T>> => {
+  const data = (await $fetch<T>(url, options)) as T
+  return { data, isStale: false, cachedAt: null }
+}
+
 /**
  * Get the cachedFetch function from the current request context.
  *
@@ -29,15 +38,6 @@ import type { CachedFetchResult } from '#shared/utils/fetch-cache-config'
  * ```
  */
 export function useCachedFetch(): CachedFetchFunction {
-  const defaultFetch: CachedFetchFunction = async <T = unknown>(
-    url: string,
-    options: Parameters<typeof $fetch>[1] = {},
-    _ttl: number = FETCH_CACHE_DEFAULT_TTL,
-  ): Promise<CachedFetchResult<T>> => {
-    const data = (await $fetch<T>(url, options)) as T
-    return { data, isStale: false, cachedAt: null }
-  }
-
   // On client, return a function that just uses $fetch (no caching, not stale)
   if (import.meta.client) {
     return defaultFetch

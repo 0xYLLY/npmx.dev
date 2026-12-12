@@ -186,7 +186,9 @@ describe('createAvailabilityStore', () => {
     await first.check('a')
 
     expect(await second.get('a')).toEqual(entry('a'))
-    expect((await readdir(dir, { recursive: true })).filter(file => file.endsWith('.tmp'))).toEqual([])
+    expect((await readdir(dir, { recursive: true })).filter(file => file.endsWith('.tmp'))).toEqual(
+      [],
+    )
   })
 
   it('forgets answers older than the time to live', async () => {
@@ -228,7 +230,7 @@ describe('createAvailabilityStore', () => {
   it('ignores a record it cannot read', async () => {
     const dir = await temporaryDir()
     await makeStore({ dir, ttlMs: 1000, ...registry({ a: entry('a') }) }).check('a')
-    const file = (await readdir(dir, { recursive: true })).find(file => file.endsWith('.json'))
+    const file = (await readdir(dir, { recursive: true })).find(name => name.endsWith('.json'))
     await writeFile(join(dir, file!), '{"checkedAt":')
     const store = makeStore({ dir, ttlMs: 1000, ...registry({}) })
 

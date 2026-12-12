@@ -117,7 +117,10 @@ describe('downloadPackageTarball', () => {
 
   it('downloads through the same-origin route when air-gapped', async () => {
     const blob = new Blob(['package'])
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => blob })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, blob: async () => blob })),
+    )
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
       writable: true,
@@ -147,7 +150,10 @@ describe('downloadPackageTarball', () => {
 
   it('does not save anything when an air-gapped download fails', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 502 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 502 })),
+    )
 
     const started = await downloadPackageTarball(
       'vue',

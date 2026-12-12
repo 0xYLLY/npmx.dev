@@ -23,8 +23,7 @@ export function isRegistryName(name: string) {
 function isSpecifier(range: string) {
   return (
     range.length <= 256 &&
-    (/^[a-zA-Z][\w.-]*$/.test(range) ||
-      (/^[\dA-Za-z.+*^~<>=| -]+$/.test(range) && isValidRange(range)))
+    (/^[a-z][\w.-]*$/i.test(range) || (/^[\da-z.+*^~<>=| -]+$/i.test(range) && isValidRange(range)))
   )
 }
 
@@ -94,8 +93,12 @@ export async function resolveAirgapDependency(name: string, spec: string): Promi
   return { ...request, version, manifest }
 }
 
-export async function checkAirgapCoverage(packageName: string, version: string, path: string) {
-  const snapshot = await loadAdvisorySnapshot(path)
+export async function checkAirgapCoverage(
+  packageName: string,
+  rootVersion: string,
+  advisoryPath: string,
+) {
+  const snapshot = await loadAdvisorySnapshot(advisoryPath)
   const issues: Issue[] = []
   const packages: Array<{
     name: string
@@ -107,7 +110,7 @@ export async function checkAirgapCoverage(packageName: string, version: string, 
   }> = []
   const visited = new Set<string>()
   let level: DependencyRequest[] = [
-    { name: packageName, range: version, path: [], optional: false },
+    { name: packageName, range: rootVersion, path: [], optional: false },
   ]
   let scheduled = 1
   let truncated = false
@@ -169,6 +172,6 @@ export async function checkAirgapCoverage(packageName: string, version: string, 
     packages,
     issues,
     truncated,
-    advisory: advisoryStatus(snapshot, Boolean(path)),
+    advisory: advisoryStatus(snapshot, Boolean(advisoryPath)),
   }
 }

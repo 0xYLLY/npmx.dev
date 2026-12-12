@@ -101,22 +101,16 @@ const chosenFacetY = shallowRef<ComparisonFacet>()
 
 const selectedFacetX = computed<ComparisonFacet>({
   get: () =>
-    resolveScatterAxisFacet(
-      chosenFacetX.value,
-      chartableFacetNames.value,
-      SCATTER_X_AXIS_FACETS,
-    ) ?? 'dependencies',
+    resolveScatterAxisFacet(chosenFacetX.value, chartableFacetNames.value, SCATTER_X_AXIS_FACETS) ??
+    'dependencies',
   set: facet => {
     chosenFacetX.value = facet
   },
 })
 const selectedFacetY = computed<ComparisonFacet>({
   get: () =>
-    resolveScatterAxisFacet(
-      chosenFacetY.value,
-      chartableFacetNames.value,
-      SCATTER_Y_AXIS_FACETS,
-    ) ?? 'installSize',
+    resolveScatterAxisFacet(chosenFacetY.value, chartableFacetNames.value, SCATTER_Y_AXIS_FACETS) ??
+    'installSize',
   set: facet => {
     chosenFacetY.value = facet
   },

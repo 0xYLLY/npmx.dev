@@ -134,5 +134,4 @@ test.describe('Package Code Viewer', () => {
     expect(attempts).toBe(2)
     await expect(libButton).not.toHaveAttribute('aria-busy', 'true')
   })
-
 })

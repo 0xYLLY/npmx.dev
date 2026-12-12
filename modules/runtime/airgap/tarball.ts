@@ -1,4 +1,4 @@
-import { createHash, type Hash } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { Parser, type ReadEntry } from 'tar'
 import type { JsDelivrFileNode } from '#shared/types/npm-registry'
 import { parsePackageSpec, type PackageSpec } from './version-meta'
@@ -92,24 +92,21 @@ export function expectedDigest(dist: TarballDigest): ExpectedDigest | null {
 export function verifyTarball(
   dist: TarballDigest,
   maxBytes: number,
-): TransformStream<Uint8Array, Uint8Array> {
+): TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>> {
   const expected = expectedDigest(dist)
-  let hash: Hash | undefined
+  if (!expected) throw new ArchiveError('integrity', 'Package version has no tarball digest')
+  const hash = createHash(expected.algorithm)
   let bytes = 0
 
   return new TransformStream({
-    start() {
-      if (!expected) throw new ArchiveError('integrity', 'Package version has no tarball digest')
-      hash = createHash(expected.algorithm)
-    },
     transform(chunk, controller) {
       bytes += chunk.length
       if (bytes > maxBytes) throw new ArchiveError('too-large', 'Tarball is too large')
-      hash!.update(chunk)
+      hash.update(chunk)
       controller.enqueue(chunk)
     },
     flush() {
-      if (!expected!.digests.includes(hash!.digest('base64'))) {
+      if (!expected.digests.includes(hash.digest('base64'))) {
         throw new ArchiveError('integrity', 'Tarball does not match its published digest')
       }
     },
@@ -147,7 +144,7 @@ function startsWith(chunk: Uint8Array, magic: readonly number[]): boolean {
  * copied into a buffer of its exact size, so no larger buffer stays referenced.
  */
 export async function extractTarball(
-  gzipped: ReadableStream<Uint8Array>,
+  gzipped: ReadableStream<Uint8Array<ArrayBuffer>>,
   limits: ArchiveLimits = DEFAULT_ARCHIVE_LIMITS,
 ): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
   const files = new Map<string, Uint8Array<ArrayBuffer>>()
