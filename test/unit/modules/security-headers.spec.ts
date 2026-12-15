@@ -50,6 +50,7 @@ function getCsp(nuxt: MockNuxt) {
 describe('security headers module', () => {
   beforeEach(() => {
     delete process.env.TEST
+    vi.unstubAllEnvs()
     useNuxt.mockReset()
   })
 
@@ -119,5 +120,19 @@ describe('security headers module', () => {
       "frame-src https://bsky.app https://pdsmoover.com https://www.youtube-nocookie.com/ 'self'",
     )
     expect(nuxt.options.routeRules['/__nuxt_devtools__/**']).toBeUndefined()
+  })
+
+  it('allows only same-origin connections, images, and no frames in air-gapped builds', () => {
+    vi.stubEnv('NPMX_AIRGAP', 'true')
+    const nuxt = createNuxt()
+
+    useNuxt.mockReturnValue(nuxt)
+    securityHeadersModule.setup()
+
+    const csp = getCsp(nuxt)
+
+    expect(csp).toContain("connect-src 'self';")
+    expect(csp).toContain("img-src 'self' data:;")
+    expect(csp).toContain("frame-src 'none';")
   })
 })

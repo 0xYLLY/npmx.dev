@@ -2,6 +2,7 @@
 import type { LocaleObject } from '@nuxtjs/i18n'
 
 const router = useRouter()
+const { airgap } = useRuntimeConfig().public
 const { settings, resetSettings, areSettingsDefault } = useSettings()
 const { locale, locales, setLocale: setNuxti18nLocale } = useI18n()
 const colorMode = useColorMode()
@@ -235,7 +236,8 @@ defineOgImage(
             {{ $t('settings.sections.search') }}
           </h2>
           <div class="bg-bg-subtle border border-border rounded-lg p-4 sm:p-6">
-            <div class="space-y-2">
+            <!-- Air-gapped builds only search the registry, so there is no source to choose -->
+            <div v-if="!airgap" class="space-y-2">
               <label for="search-provider-select" class="block text-sm text-fg font-medium">
                 {{ $t('settings.data_source.label') }}
               </label>
@@ -289,7 +291,7 @@ defineOgImage(
               </a>
             </div>
 
-            <div class="border-t border-border my-4" />
+            <div v-if="!airgap" class="border-t border-border my-4" />
 
             <!-- Instant Search toggle -->
             <SettingsToggle
@@ -334,34 +336,38 @@ defineOgImage(
               </ClientOnly>
             </div>
 
-            <!-- Translation helper for non-source locales -->
-            <template v-if="currentLocaleStatus && !isSourceLocale">
-              <div class="border-t border-border pt-4">
-                <SettingsTranslationHelper :status="currentLocaleStatus" />
+            <!-- Translation links lead to public sites, and air-gapped builds have no
+                 translation status -->
+            <template v-if="!airgap">
+              <!-- Translation helper for non-source locales -->
+              <template v-if="currentLocaleStatus && !isSourceLocale">
+                <div class="border-t border-border pt-4">
+                  <SettingsTranslationHelper :status="currentLocaleStatus" />
+                </div>
+              </template>
+
+              <!-- Simple help link for source locale -->
+              <template v-else>
+                <a
+                  href="https://github.com/npmx-dev/npmx.dev/tree/main/i18n/locales"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg transition-colors duration-200 focus-visible:outline-accent/70 rounded"
+                >
+                  <span class="i-simple-icons:github w-4 h-4" aria-hidden="true" />
+                  {{ $t('settings.help_translate') }}
+                </a>
+              </template>
+              <div>
+                <LinkBase
+                  :to="{ name: 'translation-status' }"
+                  class="font-sans text-fg-muted text-sm"
+                >
+                  <span class="i-lucide:languages w-4 h-4" aria-hidden="true" />
+                  {{ $t('settings.translation_status') }}
+                </LinkBase>
               </div>
             </template>
-
-            <!-- Simple help link for source locale -->
-            <template v-else>
-              <a
-                href="https://github.com/npmx-dev/npmx.dev/tree/main/i18n/locales"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-2 text-sm text-fg-muted hover:text-fg transition-colors duration-200 focus-visible:outline-accent/70 rounded"
-              >
-                <span class="i-simple-icons:github w-4 h-4" aria-hidden="true" />
-                {{ $t('settings.help_translate') }}
-              </a>
-            </template>
-            <div>
-              <LinkBase
-                :to="{ name: 'translation-status' }"
-                class="font-sans text-fg-muted text-sm"
-              >
-                <span class="i-lucide:languages w-4 h-4" aria-hidden="true" />
-                {{ $t('settings.translation_status') }}
-              </LinkBase>
-            </div>
           </div>
         </section>
 

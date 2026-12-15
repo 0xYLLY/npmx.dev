@@ -1,7 +1,14 @@
 import { describe, expect, it, vi, beforeEach } from 'vite-plus/test'
 
 // Mock Nitro globals before importing the module under test
-vi.stubGlobal('defineCachedFunction', (fn: Function) => fn)
+const bypass = new Map<string, () => boolean>()
+vi.stubGlobal(
+  'defineCachedFunction',
+  (fn: Function, options: { name: string; shouldBypassCache?: () => boolean }) => {
+    if (options.shouldBypassCache) bypass.set(options.name, options.shouldBypassCache)
+    return fn
+  },
+)
 const $fetchMock = vi.fn()
 vi.stubGlobal('$fetch', $fetchMock)
 vi.stubGlobal('encodePackageName', (name: string) => name.replace('/', '%2F'))
@@ -11,6 +18,17 @@ vi.stubGlobal('CACHE_MAX_AGE_ONE_DAY', 86400)
 vi.stubGlobal('fetchLatestVersion', vi.fn())
 
 const { fetchNpmPackageAbbreviated, fetchNpmPackageVersionLibc } = await import('#server/utils/npm')
+
+it.each(['npm-package', 'npm-package-abbreviated'])(
+  'only bypasses the %s cache when the airgap proxy caches the packument',
+  name => {
+    const config = { public: { airgap: true } }
+    vi.stubGlobal('useRuntimeConfig', () => config)
+    expect(bypass.get(name)?.()).toBe(true)
+    config.public.airgap = false
+    expect(bypass.get(name)?.()).toBe(false)
+  },
+)
 
 describe('fetchNpmPackageAbbreviated', () => {
   beforeEach(() => {

@@ -1,3 +1,4 @@
+import { assertValidPackageName } from '#shared/utils/npm'
 import { transformPackument } from '#shared/utils/packument'
 import { CACHE_MAX_AGE_FIVE_MINUTES, ERROR_NPM_FETCH_FAILED } from '#shared/utils/constants'
 
@@ -27,7 +28,13 @@ export default defineCachedEventHandler(
       throw createError({ statusCode: 404, message: 'Package name is required' })
     }
 
-    const packageName = decodeURIComponent(pkgParam)
+    let packageName: string
+    try {
+      packageName = decodeURIComponent(pkgParam)
+    } catch {
+      throw createError({ statusCode: 400, message: 'Invalid package name encoding' })
+    }
+    assertValidPackageName(packageName)
     const rawVersion = getQuery(event).version
     const requestedVersion = typeof rawVersion === 'string' ? rawVersion : null
 

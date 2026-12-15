@@ -16,6 +16,7 @@ export function useCommandPalettePackageCommands(
   const { t } = useI18n()
   const route = useRoute()
   const { announce, close } = useCommandPalette()
+  const { airgap } = useRuntimeConfig().public
 
   function isCurrentPackageCompare(packageName: string) {
     const packages = route.query.packages
@@ -155,12 +156,16 @@ export function useCommandPalettePackageCommands(
           ],
           iconClass: 'i-lucide:download',
           action: async () => {
-            await downloadPackageTarball(resolvedContext.packageName, {
-              version: resolvedContext.resolvedVersion!,
-              dist: {
-                tarball: resolvedContext.tarballUrl!,
+            await downloadPackageTarball(
+              resolvedContext.packageName,
+              {
+                version: resolvedContext.resolvedVersion!,
+                dist: {
+                  tarball: resolvedContext.tarballUrl!,
+                },
               },
-            })
+              { airgap },
+            )
             close()
             announce(
               t('command_palette.announcements.download_started', {
@@ -191,7 +196,9 @@ export function useCommandPalettePackageCommands(
         })
       }
 
-      return commands
+      return airgap
+        ? commands.filter(({ id }) => id !== 'package-stats' && id !== 'package-docs')
+        : commands
     }),
   )
 }

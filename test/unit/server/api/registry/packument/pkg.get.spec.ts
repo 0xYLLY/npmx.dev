@@ -25,7 +25,7 @@ const handler = (await import('#server/api/registry/packument/[...pkg].get')).de
 
 function makePackument(opts: {
   versions: Record<string, Partial<PackumentVersion>>
-  time: Record<string, string>
+  time?: Record<string, string>
   distTags?: Record<string, string>
   license?: string
 }): Packument {
@@ -58,6 +58,14 @@ describe('packument API', () => {
     await expect(handler(fakeEvent)).rejects.toMatchObject({ statusCode: 404 })
   })
 
+  it('rejects malformed and invalid package names before fetching', async () => {
+    routerParam = '%E0%A4%A'
+    await expect(handler(fakeEvent)).rejects.toMatchObject({ statusCode: 400 })
+    routerParam = 'not/a/package'
+    await expect(handler(fakeEvent)).rejects.toMatchObject({ statusCode: 404 })
+    expect(fetchNpmPackageMock).not.toHaveBeenCalled()
+  })
+
   it('defaults to the latest dist-tag when no version is requested', async () => {
     routerParam = 'my-pkg'
     fetchNpmPackageMock.mockResolvedValue(
@@ -71,6 +79,22 @@ describe('packument API', () => {
     const result = await handler(fakeEvent)
     expect(result.requestedVersion?.version).toBe('2.0.0')
     expect(result['dist-tags'].latest).toBe('2.0.0')
+  })
+
+  it('keeps the requested manifest without timestamps or dist-tags', async () => {
+    routerParam = 'my-pkg'
+    queryParams = { version: '1.0.0' }
+    const pkg = makePackument({
+      versions: { '1.0.0': { deprecated: 'Use v2', readme: 'large text' }, '2.0.0': {} },
+    })
+    Reflect.deleteProperty(pkg, 'dist-tags')
+    fetchNpmPackageMock.mockResolvedValue(pkg)
+
+    const result = await handler(fakeEvent)
+    expect(result.requestedVersion).toMatchObject({ version: '1.0.0', deprecated: 'Use v2' })
+    expect(result.requestedVersion).not.toHaveProperty('readme')
+    expect(result.time).toEqual({})
+    expect(result['dist-tags']).toEqual({})
   })
 
   it('resolves an exact version', async () => {

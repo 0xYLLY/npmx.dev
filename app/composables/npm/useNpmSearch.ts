@@ -1,8 +1,13 @@
+import type { CatalogMetadata } from '~~/modules/runtime/airgap/search'
+import { REGISTRY_PROXY_PATH } from '~~/modules/runtime/airgap/outbound'
 import { emptySearchResponse, metaToSearchResult } from './search-utils'
+
+export type SearchResponse = NpmSearchResponse & { catalog?: CatalogMetadata }
 
 interface NpmSearchOptions {
   size?: number
   from?: number
+  continuation?: string
 }
 
 async function checkOrgExists(name: string): Promise<boolean> {
@@ -35,6 +40,7 @@ async function checkUserExists(name: string): Promise<boolean> {
  */
 export function useNpmSearch() {
   const { $npmRegistry } = useNuxtApp()
+  const { airgap } = useRuntimeConfig().public
 
   /**
    * Search npm packages. Single-character queries fetch lightweight metadata
@@ -44,7 +50,21 @@ export function useNpmSearch() {
     query: string,
     options: NpmSearchOptions = {},
     signal?: AbortSignal,
-  ): Promise<NpmSearchResponse> {
+  ): Promise<SearchResponse> {
+    if (airgap) {
+      const response = await $fetch<SearchResponse>(`${REGISTRY_PROXY_PATH}/-/v1/search`, {
+        query: {
+          text: query,
+          size: options.size ?? 25,
+          from: options.from,
+          continuation: options.continuation,
+        },
+        cache: 'no-store',
+        retry: 0,
+        signal,
+      })
+      return { ...response, isStale: false }
+    }
     if (query.length === 1) {
       try {
         const meta = await $fetch<PackageMetaResponse>(

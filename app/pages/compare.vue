@@ -13,6 +13,7 @@ definePageMeta({
 usePageCacheControl(CACHE_CONTROL_PAGE_HOUR)
 
 const { locale } = useI18n()
+const { airgap } = useRuntimeConfig().public
 const { copied, copy } = useClipboard({ copiedDuring: 2000 })
 
 // Sync packages with URL query param (stable ref - doesn't change on other query changes)
@@ -22,11 +23,12 @@ const packagesParam = useRouteQuery<string>('packages', '', { mode: 'replace' })
 const packages = computed({
   get() {
     if (!packagesParam.value) return []
-    return packagesParam.value
+    const specs = packagesParam.value
       .split(',')
       .map(p => p.trim())
       .filter(p => p.length > 0)
-      .slice(0, MAX_PACKAGE_SELECTION)
+    // Each spec gets one column, so repeated entries in the URL are dropped
+    return [...new Set(specs)].slice(0, MAX_PACKAGE_SELECTION)
   },
   set(value) {
     packagesParam.value = value.length > 0 ? value.join(',') : ''
@@ -37,9 +39,16 @@ function isChartPackage(_: unknown, index: number): boolean {
   return packages.value[index] !== NO_DEPENDENCY_ID
 }
 
-// Facet selection and info
-const { selectedFacets, selectAll, deselectAll, isAllSelected, isNoneSelected } =
-  useFacetSelection()
+const uniqueBasePackages = computed(() => getUniqueBasePackages(packages.value))
+// The trends chart shows downloads and likes, which air-gapped builds can't reach
+const canShowTrends = computed(() => !airgap && uniqueBasePackages.value.length >= 2)
+const isVersionComparisonComputed = computed(() => isVersionComparison(packages.value))
+
+// Facet selection and info; package-level facets are hidden in version comparisons
+const { selectedFacets, selectAll, deselectAll, isAllSelected, isNoneSelected } = useFacetSelection(
+  'facets',
+  { versionComparison: isVersionComparisonComputed },
+)
 
 // Fetch comparison data
 const { packagesData, status, getFacetValues, isFacetLoading, isColumnLoading } =
@@ -67,19 +76,6 @@ const gridColumns = computed(() =>
     }),
 )
 
-const uniqueBasePackages = computed(() => getUniqueBasePackages(packages.value))
-const canShowTrends = computed(() => uniqueBasePackages.value.length >= 2)
-const isVersionComparisonComputed = computed(() => isVersionComparison(packages.value))
-
-const filteredFacets = computed(() =>
-  selectedFacets.value.filter(facet => {
-    if (isVersionComparisonComputed.value && shouldHideFacetInVersionComparison(facet.id)) {
-      return false
-    }
-    return true
-  }),
-)
-
 // Whether we can add the no-dep column (not already added and have room)
 const canAddNoDep = computed(
   () => packages.value.length < MAX_PACKAGE_SELECTION && !packages.value.includes(NO_DEPENDENCY_ID),
@@ -104,7 +100,7 @@ const canCopyTable = computed(
 )
 
 const comparisonView = usePermalink<'table' | 'charts'>('view', 'table')
-const hasChartableFacets = computed(() => filteredFacets.value.some(facet => facet.chartable))
+const hasChartableFacets = computed(() => selectedFacets.value.some(facet => facet.chartable))
 
 // Extract headers from columns for facet rows
 const gridHeaders = computed(() =>
@@ -124,7 +120,7 @@ async function exportComparisonDataAsMarkdown() {
   mdData.push(headers)
   const maxLengths = headers.map(item => item.length)
 
-  filteredFacets.value.forEach((facet, index) => {
+  selectedFacets.value.forEach((facet, index) => {
     const label = facet.label
     const data = getFacetValues(facet.id)
     mdData.push([
@@ -414,7 +410,7 @@ useSeoMeta({
                   :show-no-dependency="showNoDependency"
                 >
                   <CompareFacetRow
-                    v-for="facet in filteredFacets"
+                    v-for="facet in selectedFacets"
                     :key="facet.id"
                     :label="facet.label"
                     :description="facet.description"
@@ -430,7 +426,7 @@ useSeoMeta({
               <!-- Mobile: Card-based layout -->
               <div class="md:hidden space-y-3 mt-4">
                 <CompareFacetCard
-                  v-for="facet in filteredFacets"
+                  v-for="facet in selectedFacets"
                   :key="facet.id"
                   :label="facet.label"
                   :description="facet.description"
@@ -446,11 +442,11 @@ useSeoMeta({
             <!-- Charts: per-facet bars & scatter -->
             <TabPanel value="charts" panel-id="comparison-panel-charts">
               <div
-                v-if="filteredFacets.some(facet => facet.chartable)"
+                v-if="selectedFacets.some(facet => facet.chartable)"
                 class="sm:grid grid-cols-2 gap-x-4"
               >
                 <div
-                  v-for="facet in filteredFacets.filter(facet => facet.chartable)"
+                  v-for="facet in selectedFacets.filter(facet => facet.chartable)"
                   :key="facet.id"
                   class="my-6"
                 >

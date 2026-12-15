@@ -2,6 +2,11 @@
 import { LinkBase } from '#components'
 import type { NavigationConfig, NavigationConfigWithGroups } from '~/types'
 import { NPMX_DOCS_SITE } from '#shared/utils/constants'
+import {
+  cancelHomeSearchFocusHandoff,
+  completeHomeSearchFocusHandoff,
+  hasPendingHomeSearchFocusHandoff,
+} from '~/utils/search-focus-handoff'
 
 const discord = useDiscordLink()
 const { open: openCommandPalette } = useCommandPalette()
@@ -16,6 +21,10 @@ withDefaults(
 )
 
 const { isConnected, npmUser } = useConnector()
+
+// Air-gapped builds link to the registry health dashboard and drop sign-in and
+// links to public sites
+const { airgap } = useRuntimeConfig().public
 
 const { packageName } = usePackageRoute()
 
@@ -35,6 +44,18 @@ const desktopLinks = computed<NavigationConfig>(() => [
     external: false,
     iconClass: 'i-lucide:git-compare',
   },
+  ...(airgap
+    ? [
+        {
+          name: 'Registry health',
+          label: $t('nav.registry_health'),
+          to: { path: '/airgap' },
+          type: 'link' as const,
+          external: false,
+          iconClass: 'i-lucide:activity',
+        },
+      ]
+    : []),
   {
     name: 'Settings',
     label: $t('nav.settings'),
@@ -45,6 +66,59 @@ const desktopLinks = computed<NavigationConfig>(() => [
     iconClass: 'i-lucide:settings',
   },
 ])
+
+const externalLinks = computed<NavigationConfigWithGroups>(() =>
+  airgap
+    ? []
+    : [
+        {
+          type: 'separator',
+        },
+        {
+          name: 'External Links',
+          type: 'group',
+          label: $t('nav.links'),
+          items: [
+            {
+              name: 'Docs',
+              label: $t('footer.docs'),
+              href: NPMX_DOCS_SITE,
+              target: '_blank',
+              type: 'link',
+              external: true,
+              iconClass: 'i-lucide:file-text',
+            },
+            {
+              name: 'Source',
+              label: $t('footer.source'),
+              href: 'https://repo.npmx.dev',
+              target: '_blank',
+              type: 'link',
+              external: true,
+              iconClass: 'i-simple-icons:github',
+            },
+            {
+              name: 'Social',
+              label: $t('footer.social'),
+              href: 'https://social.npmx.dev',
+              target: '_blank',
+              type: 'link',
+              external: true,
+              iconClass: 'i-simple-icons:bluesky',
+            },
+            {
+              name: 'Chat',
+              label: discord.value.label,
+              href: discord.value.url,
+              target: '_blank',
+              type: 'link',
+              external: true,
+              iconClass: 'i-lucide:message-circle',
+            },
+          ],
+        },
+      ],
+)
 
 const mobileLinks = computed<NavigationConfigWithGroups>(() => [
   {
@@ -91,14 +165,18 @@ const mobileLinks = computed<NavigationConfigWithGroups>(() => [
         external: false,
         iconClass: 'i-custom:a11y',
       },
-      {
-        name: 'Translation Status',
-        label: $t('translation_status.title'),
-        to: { name: 'translation-status' },
-        type: 'link',
-        external: false,
-        iconClass: 'i-lucide:languages',
-      },
+      ...(airgap
+        ? []
+        : [
+            {
+              name: 'Translation Status',
+              label: $t('translation_status.title'),
+              to: { name: 'translation-status' as const },
+              type: 'link' as const,
+              external: false,
+              iconClass: 'i-lucide:languages',
+            },
+          ]),
       {
         name: 'Brand',
         label: $t('footer.brand'),
@@ -117,52 +195,7 @@ const mobileLinks = computed<NavigationConfigWithGroups>(() => [
       },
     ],
   },
-  {
-    type: 'separator',
-  },
-  {
-    name: 'External Links',
-    type: 'group',
-    label: $t('nav.links'),
-    items: [
-      {
-        name: 'Docs',
-        label: $t('footer.docs'),
-        href: NPMX_DOCS_SITE,
-        target: '_blank',
-        type: 'link',
-        external: true,
-        iconClass: 'i-lucide:file-text',
-      },
-      {
-        name: 'Source',
-        label: $t('footer.source'),
-        href: 'https://repo.npmx.dev',
-        target: '_blank',
-        type: 'link',
-        external: true,
-        iconClass: 'i-simple-icons:github',
-      },
-      {
-        name: 'Social',
-        label: $t('footer.social'),
-        href: 'https://social.npmx.dev',
-        target: '_blank',
-        type: 'link',
-        external: true,
-        iconClass: 'i-simple-icons:bluesky',
-      },
-      {
-        name: 'Chat',
-        label: discord.value.label,
-        href: discord.value.url,
-        target: '_blank',
-        type: 'link',
-        external: true,
-        iconClass: 'i-lucide:message-circle',
-      },
-    ],
-  },
+  ...externalLinks.value,
 ])
 
 const showFullSearch = shallowRef(false)
@@ -190,11 +223,21 @@ function expandMobileSearch() {
 watch(
   isOnSearchPage,
   visible => {
-    if (!visible) return
+    if (!visible) {
+      cancelHomeSearchFocusHandoff()
+      return
+    }
 
-    searchBoxRef.value?.focus()
+    searchBoxRef.value?.focus({ caretToEnd: true })
     nextTick(() => {
-      searchBoxRef.value?.focus()
+      searchBoxRef.value?.focus({ caretToEnd: true })
+      if (
+        hasPendingHomeSearchFocusHandoff() &&
+        (!document.startViewTransition ||
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+      ) {
+        completeHomeSearchFocusHandoff()
+      }
     })
   },
   { flush: 'sync' },
@@ -337,7 +380,7 @@ useShortcuts({
           {{ link.label }}
         </LinkBase>
 
-        <HeaderAccountMenu />
+        <HeaderAccountMenu v-if="!airgap" />
       </div>
 
       <!-- Mobile: Search button (expands search) -->

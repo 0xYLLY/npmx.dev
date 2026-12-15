@@ -83,6 +83,37 @@ describe('usePackageComparison', () => {
     vi.unstubAllGlobals()
   })
 
+  it('distinguishes missing and incomplete scans from confirmed zero counts', async () => {
+    vi.stubGlobal(
+      '$fetch',
+      vi.fn(async (url: string) => {
+        const name = url.split('/').at(-1)
+        if (url.startsWith('/api/registry/packument/')) {
+          return { name, requestedVersion: { version: '1.0.0' } }
+        }
+        if (url.startsWith('/api/registry/vulnerabilities/')) {
+          if (name === 'missing') throw new Error('scan unavailable')
+          return {
+            failedQueries: name === 'partial' ? 1 : 0,
+            totalCounts: { total: 0, critical: 0, high: 0, moderate: 0, low: 0 },
+          }
+        }
+        return null
+      }),
+    )
+    const { status, getFacetValues } = await usePackageComparisonInComponent([
+      'missing',
+      'partial',
+      'clean',
+    ])
+    await vi.waitFor(() => expect(status.value).toBe('success'))
+    expect(getFacetValues('vulnerabilities')).toEqual([
+      null,
+      expect.objectContaining({ raw: null, status: 'warning' }),
+      expect.objectContaining({ raw: 0, status: 'good' }),
+    ])
+  })
+
   describe('lastUpdated facet', () => {
     it('uses version-specific publish date, not time.modified', async () => {
       const registryData = {

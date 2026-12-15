@@ -13,6 +13,8 @@ const config: KnipConfig = {
         'lighthouse-setup.cjs',
         'uno-preset-*.ts!',
         'scripts/**/*.ts',
+        'test/airgap/smoke.mjs', // Invoked by deploy/airgap/smoke.sh inside the image
+        'deploy/airgap/README.md',
         'test/e2e-vercel/{playwright.config,serve}.ts',
         '{*,.github/*,app/pages/blog/**}.md',
       ],

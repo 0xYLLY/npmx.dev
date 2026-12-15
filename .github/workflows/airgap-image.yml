@@ -1,0 +1,45 @@
+name: Airgap image
+
+on:
+  push:
+    branches:
+      - airgap/registry-proxy
+
+permissions:
+  contents: read
+
+# A newer commit must never cancel a previous commit's transfer bundle.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    name: Build and verify air-gap image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Linux image
+        run: docker build --platform linux/amd64 --tag "npmx-airgap:$GITHUB_SHA" .
+
+      - name: Save image and record checksums
+        run: bash deploy/airgap/export.sh "$GITHUB_SHA" "$GITHUB_SHA"
+
+      - name: Upload transfer bundle
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: npmx-airgap-${{ github.sha }}
+          path: |
+            npmx-airgap-${{ github.sha }}.tar.gz
+            manifest.json
+            SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      # Preserve the downloadable image for diagnosis if verification fails.
+      - name: Smoke test with only loopback networking
+        run: bash deploy/airgap/smoke.sh "npmx-airgap:$GITHUB_SHA"

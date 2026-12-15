@@ -6,6 +6,8 @@ import {
 } from '~/utils/atproto/session-hint'
 
 export const useAtproto = createSharedComposable(function useAtproto() {
+  // Air-gapped builds have no Atmosphere sign-in, so there is no session to load
+  const { airgap } = useRuntimeConfig().public
   const hadHint = import.meta.client && hasSessionHintCookie()
   const shouldFetch = hadHint || (import.meta.client && needsSessionHintMigration())
 
@@ -15,7 +17,7 @@ export const useAtproto = createSharedComposable(function useAtproto() {
     clear,
   } = useFetch('/api/auth/session', {
     server: false,
-    immediate: shouldFetch,
+    immediate: !airgap && shouldFetch,
     transform(data) {
       if (needsSessionHintMigration()) {
         markSessionHintMigrated()

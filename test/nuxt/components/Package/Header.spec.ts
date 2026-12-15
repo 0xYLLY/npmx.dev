@@ -1,6 +1,11 @@
-import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
+import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import type { VueWrapper } from '@vue/test-utils'
+import { flushPromises, type VueWrapper } from '@vue/test-utils'
+import {
+  AIRGAP_REGISTRY_SOURCE_STATE_KEY,
+  type AirgapRegistrySource,
+  type AirgapRegistrySourceState,
+} from '#shared/utils/registry-source'
 import PackageHeader from '~/components/Package/Header.vue'
 
 const { mockUsePackageRoute } = vi.hoisted(() => ({
@@ -9,12 +14,17 @@ const { mockUsePackageRoute } = vi.hoisted(() => ({
 
 mockNuxtImport('usePackageRoute', () => mockUsePackageRoute)
 
+let airgapSourceHandler: () => { source: AirgapRegistrySource | null } = () => ({ source: null })
+
+registerEndpoint('/_airgap/source', () => airgapSourceHandler())
+
 function setRoute({
+  packageName = 'vue',
   requestedVersion = null as string | null,
   orgName = null as string | null,
 } = {}) {
   mockUsePackageRoute.mockReturnValue({
-    packageName: computed(() => 'vue'),
+    packageName: computed(() => packageName),
     requestedVersion: computed(() => requestedVersion),
     orgName: computed(() => orgName),
   })
@@ -45,20 +55,34 @@ const baseProps = {
   versionUrlPattern: '/package/vue/v/{version}',
 }
 
-function mountHeader() {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return mountSuspended(PackageHeader, { props: baseProps as any })
+function mountHeader(packageName = 'vue') {
+  return mountSuspended(PackageHeader, {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    props: { ...baseProps, pkg: { ...baseProps.pkg, name: packageName } } as any,
+  })
 }
 
 describe('PackageHeader version display', () => {
   let wrapper: VueWrapper
+  let originalAirgap: boolean
 
   beforeEach(() => {
+    originalAirgap = useRuntimeConfig().public.airgap
     mockUsePackageRoute.mockReset()
+    airgapSourceHandler = () => ({ source: null })
+    useState<AirgapRegistrySourceState>(AIRGAP_REGISTRY_SOURCE_STATE_KEY).value = {
+      ready: false,
+      source: null,
+    }
   })
 
   afterEach(() => {
     wrapper?.unmount()
+    useRuntimeConfig().public.airgap = originalAirgap
+    useState<AirgapRegistrySourceState>(AIRGAP_REGISTRY_SOURCE_STATE_KEY).value = {
+      ready: false,
+      source: null,
+    }
   })
 
   it('hides the resolved version in the title when the URL has no explicit version', async () => {
@@ -117,5 +141,95 @@ describe('PackageHeader version display', () => {
       .map(command => command.id)
     expect(commandIds).toContain('package-copy-name')
     expect(commandIds).not.toContain('package-copy-version')
+  })
+
+  it('renders the external npm arrow outside the heading without explicit version', async () => {
+    setRoute({ requestedVersion: null })
+
+    wrapper = await mountHeader()
+
+    const h1Links = wrapper.get('h1').findAll('a')
+    expect(h1Links).toHaveLength(0)
+
+    const sourceArrow = wrapper.get('a[aria-label="View on npm"]')
+    expect(sourceArrow.attributes('href')).toBe('https://www.npmjs.com/package/vue')
+    expect(sourceArrow.attributes('target')).toBe('_blank')
+    expect(sourceArrow.attributes('rel')).toBe('noopener noreferrer')
+  })
+
+  it('includes the resolved version on the external npm arrow when requested', async () => {
+    setRoute({ requestedVersion: '3.5.0' })
+
+    wrapper = await mountHeader()
+
+    const sourceArrow = wrapper.get('a[aria-label="View on npm"]')
+    expect(sourceArrow.attributes('href')).toBe('https://www.npmjs.com/package/vue/v/3.5.0')
+  })
+
+  it('links scoped packages to npmjs.com in connected mode', async () => {
+    setRoute({ packageName: '@nuxt/kit', orgName: 'nuxt', requestedVersion: null })
+
+    wrapper = await mountHeader('@nuxt/kit')
+
+    const sourceArrow = wrapper.get('a[aria-label="View on npm"]')
+    expect(sourceArrow.attributes('href')).toBe('https://www.npmjs.com/package/@nuxt/kit')
+  })
+
+  it('links to Artifactory and registers the palette link in airgap mode', async () => {
+    useRuntimeConfig().public.airgap = true
+    useState<AirgapRegistrySourceState>(AIRGAP_REGISTRY_SOURCE_STATE_KEY).value = {
+      ready: true,
+      source: {
+        kind: 'artifactory',
+        baseUrl: 'https://artifactory.corp/ui/repos/tree/General/npm',
+        label: 'Artifactory',
+      },
+    }
+    setRoute({ packageName: '@corp/ui', orgName: 'corp', requestedVersion: null })
+
+    wrapper = await mountHeader('@corp/ui')
+
+    const sourceArrow = wrapper.get('a[aria-label="View on Artifactory"]')
+    expect(sourceArrow.attributes('href')).toBe(
+      'https://artifactory.corp/ui/repos/tree/General/npm/@corp/ui',
+    )
+
+    const commandIds = useCommandPalette()
+      .contextCommands.value.flatMap(entry => entry.commands)
+      .map(command => command.id)
+    expect(commandIds).toContain('package-link-registry')
+  })
+
+  it('fetches /_airgap/source on a cold client-only load in airgap mode', async () => {
+    useRuntimeConfig().public.airgap = true
+    airgapSourceHandler = () => ({
+      source: {
+        kind: 'registry',
+        baseUrl: 'https://registry.corp/npm',
+        label: 'registry.corp',
+      },
+    })
+    setRoute({ packageName: '@corp/ui', orgName: 'corp', requestedVersion: null })
+
+    wrapper = await mountHeader('@corp/ui')
+    await flushPromises()
+
+    await vi.waitFor(() => {
+      const sourceArrow = wrapper.get('a[aria-label="View on registry.corp"]')
+      expect(sourceArrow.attributes('href')).toBe('https://registry.corp/npm/@corp%2Fui')
+    })
+  })
+
+  it('hides the external arrow in airgap mode when source is unavailable', async () => {
+    useRuntimeConfig().public.airgap = true
+    useState<AirgapRegistrySourceState>(AIRGAP_REGISTRY_SOURCE_STATE_KEY).value = {
+      ready: true,
+      source: null,
+    }
+    setRoute({ packageName: 'vue', requestedVersion: null })
+
+    wrapper = await mountHeader('vue')
+
+    expect(wrapper.find('a[target="_blank"]').exists()).toBe(false)
   })
 })

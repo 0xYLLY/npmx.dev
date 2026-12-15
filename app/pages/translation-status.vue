@@ -1,6 +1,9 @@
 <script setup lang="ts">
 definePageMeta({
   name: 'translation-status',
+  middleware: () => {
+    if (useRuntimeConfig().public.airgap) return navigateTo({ name: 'settings' })
+  },
 })
 
 useSeoMeta({

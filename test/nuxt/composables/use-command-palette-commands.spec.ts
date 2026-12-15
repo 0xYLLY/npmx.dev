@@ -271,6 +271,32 @@ describe('useCommandPaletteCommands', () => {
     wrapper.unmount()
   })
 
+  it('keeps the local timeline and download commands available offline', async () => {
+    const config = useRuntimeConfig().public
+    const previous = config.airgap
+    try {
+      config.airgap = true
+      const { wrapper, flatCommands } = await captureCommandPalette({
+        route: '/package/vue',
+        packageContext: {
+          packageName: 'vue',
+          resolvedVersion: '3.4.0',
+          latestVersion: '3.4.0',
+          versions: ['3.4.0'],
+          tarballUrl: 'https://registry.npmjs.org/vue/-/vue-3.4.0.tgz',
+        },
+      })
+      const ids = flatCommands.value.map(command => command.id)
+      expect(ids).toContain('package-timeline')
+      expect(ids).toContain('package-download')
+      expect(ids).not.toContain('package-docs')
+      expect(ids).not.toContain('package-stats')
+      wrapper.unmount()
+    } finally {
+      config.airgap = previous
+    }
+  })
+
   it('wires the package download action to the tarball helper and closes the palette', async () => {
     const { wrapper, flatCommands } = await captureCommandPalette({
       route: '/package/vue',
@@ -287,12 +313,16 @@ describe('useCommandPaletteCommands', () => {
 
     await flatCommands.value.find(command => command.id === 'package-download')?.action?.()
 
-    expect(downloadPackageTarball).toHaveBeenCalledWith('vue', {
-      version: '3.4.0',
-      dist: {
-        tarball: 'https://registry.npmjs.org/vue/-/vue-3.4.0.tgz',
+    expect(downloadPackageTarball).toHaveBeenCalledWith(
+      'vue',
+      {
+        version: '3.4.0',
+        dist: {
+          tarball: 'https://registry.npmjs.org/vue/-/vue-3.4.0.tgz',
+        },
       },
-    })
+      { airgap: false },
+    )
     expect(commandPalette.isOpen.value).toBe(false)
 
     wrapper.unmount()

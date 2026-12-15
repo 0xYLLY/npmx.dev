@@ -4,6 +4,8 @@ import type { AbbreviatedPackument, AbbreviatedPackumentVersion } from '#shared/
 // Mock Nitro globals before importing the module
 vi.stubGlobal('defineCachedFunction', (fn: Function) => fn)
 vi.stubGlobal('$fetch', vi.fn())
+const config = { public: { airgap: false } }
+vi.stubGlobal('useRuntimeConfig', () => config)
 
 const mockAbbreviatedPackument = vi.fn<(name: string) => Promise<AbbreviatedPackument | null>>()
 vi.stubGlobal('fetchNpmPackageAbbreviated', mockAbbreviatedPackument)
@@ -889,6 +891,25 @@ describe('dependency-resolver', () => {
       })
     })
 
+    it('resolves bare and tagged aliases using the target dist-tags', async () => {
+      mockAbbreviatedPackument.mockImplementation(async name => {
+        if (name === 'root') {
+          return makePackument(name, [
+            { version: '1.0.0', deps: { stable: 'npm:@scope/pkg', beta: 'npm:@scope/pkg@next' } },
+          ])
+        }
+        if (name !== '@scope/pkg') return null
+        return {
+          ...makePackument(name, [{ version: '1.0.0' }, { version: '2.0.0-beta.0' }]),
+          'dist-tags': { latest: '1.0.0', next: '2.0.0-beta.0' },
+        }
+      })
+
+      const result = await resolveDependencyTree('root', '1.0.0')
+      expect(result.has('@scope/pkg@1.0.0')).toBe(true)
+      expect(result.has('@scope/pkg@2.0.0-beta.0')).toBe(true)
+    })
+
     it('keeps distinct versions requested through aliases of the same package', async () => {
       mockAbbreviatedPackument.mockImplementation(async (name: string) => {
         if (name === 'root')
@@ -997,5 +1018,46 @@ describe('dependency-resolver', () => {
 
       expect([...result.keys()].sort()).toEqual(['a@1.0.0', 'a@2.0.0'])
     })
+  })
+})
+
+describe('air-gap install size', () => {
+  beforeEach(() => {
+    config.public.airgap = true
+    vi.stubGlobal('CACHE_MAX_AGE_ONE_HOUR', 3600)
+    vi.stubGlobal('CACHE_MAX_AGE_ONE_DAY', 86400)
+    vi.stubGlobal('resolveDependencyTree', resolveDependencyTree)
+    mockAbbreviatedPackument.mockReset()
+    return () => {
+      config.public.airgap = false
+    }
+  })
+
+  const root = makePackument('root', [
+    { version: '1.0.0', unpackedSize: 100, deps: { child: '^1' } },
+  ])
+
+  it.each([401, 403, 429, 503, undefined])(
+    'rejects a partial total on registry failure (%s) and retries the same root',
+    async statusCode => {
+      const { calculateInstallSize } = await import('#server/utils/install-size')
+      const failure = statusCode ? { statusCode } : new Error('connection closed')
+      mockAbbreviatedPackument
+        .mockResolvedValueOnce(root)
+        .mockRejectedValueOnce(failure)
+        .mockResolvedValueOnce(root)
+        .mockResolvedValueOnce(makePackument('child', [{ version: '1.2.0', unpackedSize: 250 }]))
+      await expect(calculateInstallSize('root', '1.0.0')).rejects.toBe(failure)
+      await expect(calculateInstallSize('root', '1.0.0')).resolves.toMatchObject({
+        selfSize: 100,
+        totalSize: 350,
+        dependencyCount: 1,
+      })
+    },
+  )
+
+  it('still skips a dependency confirmed missing by the registry', async () => {
+    mockAbbreviatedPackument.mockResolvedValueOnce(root).mockRejectedValueOnce({ statusCode: 404 })
+    expect([...(await resolveDependencyTree('root', '1.0.0')).keys()]).toEqual(['root@1.0.0'])
   })
 })

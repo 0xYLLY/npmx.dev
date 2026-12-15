@@ -11,6 +11,8 @@ const { links } = defineProps<{
 const { open: openCommandPalette } = useCommandPalette()
 const { isConnected, npmUser, avatar: npmAvatar } = useConnector()
 const { user: atprotoUser } = useAtproto()
+// Sign-in needs public services, so air-gapped builds have no account section
+const { airgap } = useRuntimeConfig().public
 
 const navRef = useTemplateRef('navRef')
 const { activate, deactivate } = useFocusTrap(navRef, { allowOutsideClick: true })
@@ -112,7 +114,7 @@ onUnmounted(deactivate)
             </div>
 
             <!-- Account section -->
-            <div class="px-2 py-2">
+            <div v-if="!airgap" class="px-2 py-2">
               <span
                 class="px-3 py-2 block font-mono text-xs text-fg-subtle uppercase tracking-wider"
               >

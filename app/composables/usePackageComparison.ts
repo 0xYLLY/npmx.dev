@@ -32,6 +32,7 @@ export interface PackageComparisonData {
     dependencyCount: number
   }
   analysis?: PackageAnalysisResponse
+  incompleteScan?: { failed: number; counts: VulnerabilityTreeResult['totalCounts'] }
   vulnerabilities?: {
     count: number
     severity: { critical: number; high: number; moderate: number; low: number }
@@ -74,6 +75,13 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
   const bytesFormatter = useBytesFormatter()
   const packages = computed(() => toValue(packageNames))
   const cachedFetch = useCachedFetch()
+
+  // Downloads, vulnerabilities, likes, and GitHub data come from public services
+  // that air-gapped builds can't reach, so they are not requested there.
+  const { airgap } = useRuntimeConfig().public
+  function fetchPublic<T>(load: () => Promise<T>): Promise<T | null> {
+    return airgap ? Promise.resolve(null) : load().catch(() => null)
+  }
 
   // Cache of fetched data by package name (source of truth)
   const cache = shallowRef(new Map<string, PackageComparisonData>())
@@ -148,23 +156,27 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
             const repoInfo = parseRepositoryInfo(pkg.repository)
             const [downloads, analysis, vulns, likes, repoMeta, repoIssues] = await Promise.all([
               // Download counts are per-package, not per-version.
-              $fetch<{ downloads: number }>(
-                `https://api.npmjs.org/downloads/point/last-week/${encodePackageName(name)}`,
-              ).catch(() => null),
+              fetchPublic(() =>
+                $fetch<{ downloads: number }>(
+                  `https://api.npmjs.org/downloads/point/last-week/${encodePackageName(name)}`,
+                ),
+              ),
               $fetch<PackageAnalysisResponse>(
                 `/api/registry/analysis/${encodePackageName(name)}${versionSuffix}`,
               ).catch(() => null),
-              $fetch<VulnerabilityTreeResult>(
-                `/api/registry/vulnerabilities/${encodePackageName(name)}${versionSuffix}`,
-              ).catch(() => null),
-              $fetch<PublicPackageLikes>(`/api/social/likes/${encodePackageName(name)}`).catch(
-                () => null,
+              fetchPublic(() =>
+                $fetch<VulnerabilityTreeResult>(
+                  `/api/registry/vulnerabilities/${encodePackageName(name)}${versionSuffix}`,
+                ),
               ),
-              repoInfo
+              fetchPublic(() =>
+                $fetch<PublicPackageLikes>(`/api/social/likes/${encodePackageName(name)}`),
+              ),
+              !airgap && repoInfo
                 ? getRepoMeta(cachedFetch, repoInfo).catch(() => null)
                 : Promise.resolve(null),
               // Radicle refs have no owner, and the route takes one as a path segment.
-              repoInfo?.owner
+              !airgap && repoInfo?.owner
                 ? $fetch<{ issues: number | null }>(repoApiPath(repoInfo, 'issues'))
                     .then(res => (typeof res?.issues === 'number' ? res.issues : null))
                     .catch(() => null)
@@ -181,15 +193,7 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
               exports: versionData.exports,
             })
 
-            // Vulnerabilities
-            let vulnsTotal: number = 0
-            let vulnsSeverity = { critical: 0, high: 0, moderate: 0, low: 0 }
-
-            if (vulns) {
-              const { total, ...severity } = vulns.totalCounts
-              vulnsTotal = total
-              vulnsSeverity = severity
-            }
+            const completeScan = vulns && !vulns.failedQueries && !vulns.truncated
 
             return {
               package: {
@@ -202,10 +206,13 @@ export function usePackageComparison(packageNames: MaybeRefOrGetter<string[]>) {
               directDeps: getDependencyCount(versionData),
               installSize: undefined, // Will be filled in second pass
               analysis: analysis ?? undefined,
-              vulnerabilities: {
-                count: vulnsTotal,
-                severity: vulnsSeverity,
-              },
+              // Without a vulnerability scan, report no data rather than zero vulnerabilities
+              incompleteScan: vulns?.failedQueries
+                ? { failed: vulns.failedQueries, counts: vulns.totalCounts }
+                : undefined,
+              vulnerabilities: completeScan
+                ? { count: vulns.totalCounts.total, severity: vulns.totalCounts }
+                : undefined,
               metadata: {
                 license: pkg.license,
                 // Use version-specific publish time, NOT time.modified (which can be
@@ -500,6 +507,22 @@ function computeFacetValue(
       }
     }
     case 'vulnerabilities': {
+      if (data.incompleteScan) {
+        const { failed, counts } = data.incompleteScan
+        const warning = t('package.vulnerabilities.packages_failed', { count: failed })
+        const matches = counts.total
+          ? t('compare.facets.values.vulnerabilities_summary', {
+              count: counts.total,
+              critical: counts.critical,
+              high: counts.high,
+            })
+          : ''
+        return {
+          raw: null,
+          display: [matches, warning].filter(Boolean).join(' · '),
+          status: counts.high || counts.critical ? 'bad' : 'warning',
+        }
+      }
       if (!data.vulnerabilities) {
         if (isNoDependency)
           return {

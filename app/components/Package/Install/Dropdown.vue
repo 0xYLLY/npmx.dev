@@ -91,7 +91,7 @@ onPrehydrate(el => {
         >
           <div class="flex items-center gap-1">
             <PackageInstallDownloadTarball
-              v-if="displayVersion"
+              v-if="displayVersion?.dist?.tarball"
               icon-only
               :package-name="packageName"
               :version="displayVersion"

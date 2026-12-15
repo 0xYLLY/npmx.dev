@@ -1,0 +1,195 @@
+# See deploy/airgap/README.md. Replace all <...> values, then:
+#   oc apply -f deploy/openshift/npmx.yaml
+#
+# The registry's TLS certificate is usually signed by a company CA that Node.js
+# doesn't trust by default. OpenShift fills the ConfigMap below with the
+# cluster's trusted CA bundle, which the pod passes to Node.js.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: npmx-trusted-ca
+  labels:
+    config.openshift.io/inject-trusted-cabundle: 'true'
+---
+# Remembers which packages the registry has, so search doesn't ask again after
+# a restart. ReadWriteMany lets a new pod start before the old one stops, and
+# lets several replicas share the records.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: npmx-availability
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: <storage-class>
+  resources:
+    requests:
+      storage: 1Gi
+---
+# Apply the egress policy before starting any pods. The registry must be an
+# internal destination outside the pod network. Adapt DNS for the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: npmx-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: npmx
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+          podSelector:
+            matchLabels:
+              dns.operator.openshift.io/daemonset-dns: default
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+        - { protocol: UDP, port: 5353 }
+        - { protocol: TCP, port: 5353 }
+    - to:
+        - ipBlock:
+            cidr: <registry-ip>/32
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: npmx
+  labels:
+    app: npmx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: npmx
+  template:
+    metadata:
+      labels:
+        app: npmx
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: npmx
+          image: <registry>/<project>/npmx-airgap:<tag>
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          ports:
+            - containerPort: 3000
+          env:
+            - name: NUXT_REGISTRY_URL
+              value: https://<registry-host>/artifactory/api/npm/npm
+            # Optional browser URL template for the package header's external link
+            # (auto-derived for Artifactory from NUXT_REGISTRY_URL; supports {name}, {encodedName}, {version}).
+            # - name: NUXT_REGISTRY_WEB_URL
+            #   value: https://<registry-host>/ui/packages/npm/{name}/{version}
+            - name: NUXT_AVAILABILITY_DIR
+              value: /data/availability
+            - name: NODE_EXTRA_CA_CERTS
+              value: /certs/ca-bundle.crt
+            - name: NUXT_SESSION_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: npmx, key: NUXT_SESSION_PASSWORD }
+            - name: NUXT_IMAGE_PROXY_SECRET
+              valueFrom:
+                secretKeyRef: { name: npmx, key: NUXT_IMAGE_PROXY_SECRET }
+            - name: NUXT_REGISTRY_TOKEN
+              valueFrom:
+                secretKeyRef: { name: npmx, key: NUXT_REGISTRY_TOKEN, optional: true }
+            # Enable each path only when its file is present in npmx-inputs.
+            # - name: NUXT_AIRGAP_INVENTORY_PATH
+            #   value: /inputs/inventory.json
+            # - name: NUXT_AIRGAP_ADVISORY_PATH
+            #   value: /inputs/advisories.json
+          # Opening a package with thousands of versions briefly needs about
+          # 1.5Gi, so the limit leaves room above the usual few hundred Mi.
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: '1'
+              memory: 2Gi
+          startupProbe:
+            httpGet:
+              path: /_airgap/live
+              port: 3000
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /_airgap/ready
+              port: 3000
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /_airgap/live
+              port: 3000
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: inputs
+              mountPath: /inputs
+              readOnly: true
+            - name: cache
+              mountPath: /app/.cache
+            - name: availability
+              mountPath: /data
+            - name: trusted-ca
+              mountPath: /certs
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        - name: inputs
+          secret:
+            secretName: npmx-inputs
+            optional: true
+        # Response cache; losing it only makes the next requests slower.
+        - name: cache
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: availability
+          persistentVolumeClaim:
+            claimName: npmx-availability
+        - name: trusted-ca
+          configMap:
+            name: npmx-trusted-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: npmx
+spec:
+  selector:
+    app: npmx
+  ports:
+    - port: 80
+      targetPort: 3000
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: npmx
+spec:
+  to:
+    kind: Service
+    name: npmx
+  port:
+    targetPort: 3000
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
