@@ -346,6 +346,10 @@ describe('native registry search and discovered catalog', () => {
     })
     const result = await search('widget', {}, registrySearch, registryUrl)
     expect(result.catalog.source).toBe('bundled')
+
+    // A failing endpoint is skipped for a while instead of slowing every query.
+    await search('widget-tool', {}, registrySearch, registryUrl)
+    expect(registrySearch).toHaveBeenCalledTimes(1)
   })
 
   it('falls back on 5xx/empty native search and discovers visited packages without native search', async () => {

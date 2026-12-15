@@ -37,6 +37,7 @@ const MIN_REGISTRY_SEARCH_SIZE = 100
 // The registry search endpoint returns at most this many hits per request.
 const MAX_REGISTRY_SEARCH_SIZE = 250
 const UNSUPPORTED_TTL_MS = 10 * 60 * 1000
+const FAILED_TTL_MS = 60 * 1000
 const nativeSearchUnsupportedUntil = new Map<string, number>()
 
 function parseInventory(raw: string) {
@@ -200,20 +201,27 @@ async function searchRegistry(
     return null
   }
 
+  const skipNativeSearch = (ttlMs: number) => {
+    if (nativeSearchUnsupportedUntil.size >= 100) nativeSearchUnsupportedUntil.clear()
+    nativeSearchUnsupportedUntil.set(registryUrl, Date.now() + ttlMs)
+  }
+
   async function runNativeQuery(queryText: string) {
     let response: Response
     try {
       response = await registrySearch({ text: queryText, size, from }, signal)
     } catch {
+      // Timeouts and network errors would otherwise hold a registry slot on every query.
+      if (!signal?.aborted) skipNativeSearch(FAILED_TTL_MS)
       return null
     }
     // The search endpoint is optional: registries may lack it or refuse it even when
     // package reads work (Artifactory needs a separate search permission). Fall back.
     if ([401, 403, 404, 405, 501].includes(response.status)) {
-      if (nativeSearchUnsupportedUntil.size >= 100) nativeSearchUnsupportedUntil.clear()
-      nativeSearchUnsupportedUntil.set(registryUrl, Date.now() + UNSUPPORTED_TTL_MS)
+      skipNativeSearch(UNSUPPORTED_TTL_MS)
       return null
     }
+    if (response.status >= 500) skipNativeSearch(FAILED_TTL_MS)
     if (!response.ok) return null
 
     const raw = await response.json().catch(() => null)
