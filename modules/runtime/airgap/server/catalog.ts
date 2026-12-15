@@ -32,6 +32,10 @@ const CONCURRENCY = 8
 const MAX_CHECKS = 60
 const MAX_SEARCH_SIZE = 250
 const DISCOVERED_BOOST = 10_000
+// Fetch a wide window of registry hits up front so later pages do not reorder earlier ones.
+const MIN_REGISTRY_SEARCH_SIZE = 100
+// The registry search endpoint returns at most this many hits per request.
+const MAX_REGISTRY_SEARCH_SIZE = 250
 const UNSUPPORTED_TTL_MS = 10 * 60 * 1000
 const nativeSearchUnsupportedUntil = new Map<string, number>()
 
@@ -200,17 +204,12 @@ async function searchRegistry(
     let response: Response
     try {
       response = await registrySearch({ text: queryText, size, from }, signal)
-    } catch (error) {
-      const code = (error as { statusCode?: number } | null)?.statusCode
-      if (code === 401 || code === 403) {
-        throw createError({ statusCode: code, message: 'Registry search failed' })
-      }
+    } catch {
       return null
     }
-    if (response.status === 401 || response.status === 403) {
-      throw createError({ statusCode: response.status, message: 'Registry search failed' })
-    }
-    if ([404, 405, 501].includes(response.status)) {
+    // The search endpoint is optional: registries may lack it or refuse it even when
+    // package reads work (Artifactory needs a separate search permission). Fall back.
+    if ([401, 403, 404, 405, 501].includes(response.status)) {
       if (nativeSearchUnsupportedUntil.size >= 100) nativeSearchUnsupportedUntil.clear()
       nativeSearchUnsupportedUntil.set(registryUrl, Date.now() + UNSUPPORTED_TTL_MS)
       return null
@@ -380,21 +379,21 @@ export async function searchCatalog(
     source = 'inventory'
   } else {
     const store = getStore(registryUrl, availabilityDir, lookup)
+    // Registry hits join the discovered packages, so one ranking and the
+    // availability checks cover them together with the bundled index.
     const nativePage =
       !continuation && registrySearch
         ? await searchRegistry(text, parseSearchQuery(text), registrySearch, registryUrl, store, {
-            size,
-            from,
+            size: Math.min(
+              Math.max(from + size, MIN_REGISTRY_SEARCH_SIZE),
+              MAX_REGISTRY_SEARCH_SIZE,
+            ),
+            from: 0,
             signal,
-          })
+          }).catch(() => null)
         : null
-    if (nativePage) {
-      page = nativePage
-      source = 'registry'
-    } else {
-      page = await searchBundled(text, store, { size, from, continuation })
-      source = 'bundled'
-    }
+    page = await searchBundled(text, store, { size, from, continuation })
+    source = nativePage ? 'registry' : 'bundled'
   }
 
   const catalog: CatalogMetadata = {

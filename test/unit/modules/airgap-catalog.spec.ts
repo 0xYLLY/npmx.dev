@@ -230,40 +230,36 @@ describe('registry inventory', () => {
 describe('native registry search and discovered catalog', () => {
   it('returns private partial matches from native search, remembers them, and supports exact fallback', async () => {
     const registryUrl = 'https://native-search.example'
-    const registrySearch = vi.fn<RegistrySearch>(async ({ text, from }) => {
-      if (text === 'widget' && from === 0) {
-        return Response.json({
-          total: 3,
-          objects: [
-            { package: { name: '@corp/widget-core', version: '1.0.0' }, searchScore: 10 },
-            { package: { name: 'internal-widget-ui', version: '2.1.0' }, searchScore: 8 },
-          ],
-        })
-      }
-      if (text === 'widget' && from === 2) {
-        return Response.json({
-          total: 3,
-          objects: [{ package: { name: '@corp/widget-cli', version: '0.5.0' }, searchScore: 5 }],
-        })
+    const widgets = [
+      { package: { name: '@corp/widget-core', version: '1.0.0' }, searchScore: 10 },
+      { package: { name: 'internal-widget-ui', version: '2.1.0' }, searchScore: 8 },
+      { package: { name: '@corp/widget-cli', version: '0.5.0' }, searchScore: 5 },
+    ]
+    const registrySearch = vi.fn<RegistrySearch>(async ({ text, size, from }) => {
+      if (text === 'widget') {
+        return Response.json({ total: 3, objects: widgets.slice(from, from + size) })
       }
       return Response.json({ total: 0, objects: [] })
     })
 
+    // Registry hits join the ranked catalog instead of replacing it.
     const first = await search('widget', { size: '2' }, registrySearch, registryUrl)
+    expect(registrySearch).toHaveBeenNthCalledWith(
+      1,
+      { text: 'widget', size: 100, from: 0 },
+      undefined,
+    )
     expect(first.catalog.source).toBe('registry')
-    expect(first.objects.map(hit => hit.package.name)).toEqual([
+    const firstNames = first.objects.map(hit => hit.package.name)
+    expect(firstNames).toHaveLength(2)
+
+    // Later pages keep the same ranking, so pages neither repeat nor skip packages.
+    const second = await search('widget', { from: '2', size: '2' }, registrySearch, registryUrl)
+    expect([...firstNames, ...second.objects.map(hit => hit.package.name)].toSorted()).toEqual([
+      '@corp/widget-cli',
       '@corp/widget-core',
       'internal-widget-ui',
     ])
-    expect(first.total).toBe(3)
-
-    const second = await search('widget', { from: '2', size: '2' }, registrySearch, registryUrl)
-    expect(registrySearch).toHaveBeenNthCalledWith(
-      2,
-      { text: 'widget', size: 2, from: 2 },
-      undefined,
-    )
-    expect(second.objects.map(hit => hit.package.name)).toEqual(['@corp/widget-cli'])
 
     // Even if native search omits an exact package name, lookup supplies it first.
     lookup.mockResolvedValueOnce(found('exact-only'))
@@ -326,13 +322,30 @@ describe('native registry search and discovered catalog', () => {
     },
   )
 
-  it.each([401, 403])('propagates %i from native registry search', async status => {
-    const registryUrl = `https://auth-${status}.example`
-    const registrySearch = vi.fn<RegistrySearch>(async () => new Response(null, { status }))
-    await expect(search('widget', {}, registrySearch, registryUrl)).rejects.toMatchObject({
-      statusCode: status,
-      message: 'Registry search failed',
+  it.each([401, 403])(
+    'falls back to the bundled index when native search returns %i',
+    async status => {
+      const registryUrl = `https://auth-${status}.example`
+      const registrySearch = vi.fn<RegistrySearch>(async () => new Response(null, { status }))
+      await rememberPackument(found('widget-tool'), registryUrl, dir)
+
+      const first = await search('widget', {}, registrySearch, registryUrl)
+      expect(first.catalog.source).toBe('bundled')
+      expect(first.objects.map(hit => hit.package.name)).toEqual(['widget-tool'])
+
+      // The refusal is remembered, so later queries skip the endpoint.
+      await search('widget-t', {}, registrySearch, registryUrl)
+      expect(registrySearch).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('falls back when native search throws', async () => {
+    const registryUrl = 'https://throws.example'
+    const registrySearch = vi.fn<RegistrySearch>(async () => {
+      throw new Error('socket hang up')
     })
+    const result = await search('widget', {}, registrySearch, registryUrl)
+    expect(result.catalog.source).toBe('bundled')
   })
 
   it('falls back on 5xx/empty native search and discovers visited packages without native search', async () => {

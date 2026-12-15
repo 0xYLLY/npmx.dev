@@ -215,7 +215,7 @@ describe('registry client', () => {
         controller.signal,
       )
       expect(response.ok).toBe(true)
-      expect(timeoutSpy).toHaveBeenCalledWith(10_000)
+      expect(timeoutSpy).toHaveBeenCalledWith(3_000)
       const [url, options] = network.mock.calls[0]!
       expect(url).toBe(`${base}/-/v1/search?text=%40corp%2Fwidget&size=250&from=0`)
       expect(options).toMatchObject({ redirect: 'error', credentials: 'omit' })

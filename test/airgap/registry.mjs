@@ -51,6 +51,8 @@ export async function startRegistry() {
     const authorized = request.headers.authorization === `Bearer ${token}`
     requests.push({ path, authorized })
     if (!authorized) return response.writeHead(401).end()
+    // Like Artifactory without search permission: package reads work, search is refused.
+    if (path.startsWith('/npm/-/v1/search')) return response.writeHead(403).end()
     const data = responses.get(path)
     if (!data) return response.writeHead(404).end()
     const type = Buffer.isBuffer(data) ? 'application/octet-stream' : 'application/json'

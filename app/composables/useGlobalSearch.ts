@@ -60,16 +60,42 @@ function getGlobalSearchController(nuxtApp: object): GlobalSearchController {
     }, SEARCH_DEBOUNCE_MS),
   }
 
-  // A navigation we did not start (a link, Back/Forward) supersedes pending keystrokes.
-  // Cancel them as it starts, so a trailing debounce cannot replace the route mid-navigation.
+  // Classify each navigation when it starts. Our own URL updates carry a query we just
+  // typed; anything else (a link, Back/Forward) supersedes pending keystrokes.
+  const externalNavigations = new WeakSet<object>()
   app.$router.beforeEach(to => {
     const isOwnNavigation =
       to.name === 'search' && newController.pendingOwnQueries.has(normalizeSearchParam(to.query.q))
     if (isOwnNavigation) return
+    externalNavigations.add(to)
     newController.externalNavVersion++
     newController.commitSearchQuery.cancel()
     newController.updateUrlQuery.cancel()
     newController.queuedUrlUpdate = null
+  })
+
+  // Sync the input when an external navigation commits. This runs at commit time:
+  // components outside the page see the new route only after the page renders,
+  // which is too late to tell our own navigations apart from external ones.
+  app.$router.afterEach((to, from, failure) => {
+    if (failure || !externalNavigations.has(to)) return
+    const value = normalizeSearchParam(to.query.q)
+    if (value === normalizeSearchParam(from.query.q)) return
+    app.runWithContext(() => {
+      const searchQuery = useState<string | undefined>('search-query')
+      const committedSearchQuery = useState<string | undefined>('committed-search-query')
+      const { settings } = useSettings()
+      // Following a catalog link submits the filter even with instant search off.
+      if (useRuntimeConfig().public.airgap && to.name === 'search') {
+        if (value !== searchQuery.value || !settings.value.instantSearch) {
+          searchQuery.value = value
+          committedSearchQuery.value = value
+        }
+        return
+      }
+      if (!value) searchQuery.value = ''
+      if (!searchQuery.value) searchQuery.value = value
+    })
   })
 
   controllersByApp.set(nuxtApp, newController)
@@ -106,32 +132,6 @@ export function useGlobalSearch(place: SearchPlace = 'content') {
     }
   })
 
-  // Keep the global input in sync with external navigation (Back/Forward, suggestion/keyword links).
-  watch(
-    () => route.query.q,
-    urlQuery => {
-      const value = normalizeSearchParam(urlQuery)
-      // Do not let an in-flight/just-settled query update from our own typing overwrite newer keystrokes.
-      if (controller.pendingOwnQueries.has(value)) return
-
-      controller.externalNavVersion++
-      controller.commitSearchQuery.cancel()
-      controller.updateUrlQuery.cancel()
-      controller.queuedUrlUpdate = null
-
-      // Following a catalog link submits the filter even with instant search off.
-      if (airgap && route.name === 'search') {
-        if (value !== searchQuery.value || !settings.value.instantSearch) {
-          searchQuery.value = value
-          committedSearchQuery.value = value
-        }
-        return
-      }
-      if (!value) searchQuery.value = ''
-      if (!searchQuery.value) searchQuery.value = value
-    },
-  )
-
   // Reads the shared query, which may be newer than this instance saw (or cleared).
   // The callback is synchronous, so runWithContext returns the ref directly.
   const getLiveSearchQuery = () =>
@@ -149,18 +149,20 @@ export function useGlobalSearch(place: SearchPlace = 'content') {
   ) => {
     const liveSearchQuery = getLiveSearchQuery()
     if (liveSearchQuery === undefined || value !== liveSearchQuery) return
-    if (!value && route.name !== 'search') return
+    // Components outside the page see a new route only after it renders; use the live one.
+    const route = router.currentRoute
+    if (!value && route.value.name !== 'search') return
 
     const targetProvider = provider === 'npm' ? 'npm' : undefined
-    const currentProvider = normalizeSearchParam(route.query.p) || undefined
+    const currentProvider = normalizeSearchParam(route.value.query.p) || undefined
     const isSameQuery =
-      route.name === 'search' &&
-      normalizeSearchParam(route.query.q) === value &&
+      route.value.name === 'search' &&
+      normalizeSearchParam(route.value.query.q) === value &&
       currentProvider === targetProvider
 
     // Don't navigate away from pages that use ?q for local filtering
     if (
-      (pagesWithLocalFilter.has(route.name as string) && targetPlace === 'content') ||
+      (pagesWithLocalFilter.has(route.value.name as string) && targetPlace === 'content') ||
       isSameQuery
     ) {
       return
@@ -175,7 +177,7 @@ export function useGlobalSearch(place: SearchPlace = 'content') {
 
     controller.queuedUrlUpdate = null
 
-    if (route.name === 'index') {
+    if (route.value.name === 'index') {
       beginHomeSearchFocusHandoff({
         onInput: apply => {
           const current = getLiveSearchQuery()
@@ -190,10 +192,10 @@ export function useGlobalSearch(place: SearchPlace = 'content') {
     incrementPendingOwnQuery(controller.pendingOwnQueries, value)
 
     const navPromise =
-      route.name === 'search'
+      route.value.name === 'search'
         ? router.replace({
             query: {
-              ...route.query,
+              ...route.value.query,
               q: value || undefined,
               p: targetProvider,
             },

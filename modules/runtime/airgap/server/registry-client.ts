@@ -105,7 +105,7 @@ export async function registrySearch(
   url.searchParams.set('text', text)
   url.searchParams.set('size', String(size))
   url.searchParams.set('from', String(from))
-  return readRegistry(url.href, 'application/json', signal, 10_000)
+  return readRegistry(url.href, 'application/json', signal, 3_000)
 }
 
 /** Caller headers, upstream errors and redirects stay private. */

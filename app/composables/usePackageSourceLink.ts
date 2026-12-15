@@ -7,6 +7,7 @@ import {
 } from '#shared/utils/registry-source'
 
 let pendingSourceFetch: Promise<void> | null = null
+let sourceFetched = false
 
 export function usePackageSourceLink(
   packageName: MaybeRefOrGetter<string>,
@@ -21,9 +22,18 @@ export function usePackageSourceLink(
     source: null,
   }))
 
-  if (import.meta.client && airgap && !airgapState.value.ready && !pendingSourceFetch) {
+  // A prerendered page (such as `/`) carries the build's state, which has no registry URL.
+  const stateFromBuild = import.meta.client && !!useNuxtApp().payload.prerenderedAt
+  if (
+    import.meta.client &&
+    airgap &&
+    !sourceFetched &&
+    (!airgapState.value.ready || stateFromBuild) &&
+    !pendingSourceFetch
+  ) {
     pendingSourceFetch = $fetch<{ source: AirgapRegistrySource | null }>('/_airgap/source')
       .then(data => {
+        sourceFetched = true
         airgapState.value = {
           ready: true,
           source: data?.source ?? null,
