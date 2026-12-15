@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import type { Packument } from '#shared/types/npm-registry'
 import {
   packumentToSearchIndexEntry,
+  parseRegistrySearchResponse,
   searchIndex,
   toSearchIndexEntry,
   type SearchIndexEntry,
@@ -53,6 +54,98 @@ describe('searchIndex', () => {
     const page = searchIndex(entries, 'react', { from: 1, size: 2 })
     expect(page.total).toBe(4)
     expect(page.results.map(result => result.package.name)).toEqual(['react-dom', 'preact'])
+  })
+
+  it('ranks scoped bare-name matches below exact unscoped names and above general substrings', () => {
+    const scopedEntries = [
+      entry('widget-helper', 10_000_000),
+      entry('@corp/widget', 0),
+      entry('widget', 10),
+    ]
+    expect(
+      searchIndex(scopedEntries, 'widget', { from: 0, size: 10 }).results.map(r => r.package.name),
+    ).toEqual(['widget', '@corp/widget', 'widget-helper'])
+  })
+})
+
+describe('parseRegistrySearchResponse', () => {
+  it('normalizes Artifactory/npm payloads, filters invalid names, and strips unsafe links or emails', () => {
+    const parsed = parseRegistrySearchResponse({
+      total: 25,
+      objects: [
+        {
+          package: {
+            name: '@corp/widget',
+            version: '1.2.3',
+            description: 'Internal widget',
+            keywords: ['ui', '', 123],
+            date: '2026-03-01T00:00:00.000Z',
+            links: {
+              homepage: 'https://user:secret@example.com/bad',
+              repository: 'javascript:alert(1)',
+            },
+            maintainers: [
+              { username: 'alice', email: 'alice@corp.internal' },
+              { name: 'bob', email: 'bob@corp.internal' },
+            ],
+            publisher: { username: 'ignored' },
+          },
+          score: { final: 0.9 },
+        },
+        {
+          package: {
+            name: 'plain-pkg',
+            version: '0.1.0',
+            links: {
+              homepage: 'https://docs.example.com/plain',
+            },
+            publisher: { username: 'ci-bot', email: 'ci@corp.internal' },
+          },
+          searchScore: 42,
+        },
+        {
+          package: {
+            name: '../invalid',
+            version: '1.0.0',
+          },
+        },
+      ],
+    })
+
+    expect(parsed).toEqual({
+      total: 25,
+      matches: [
+        {
+          score: 0.9,
+          entry: {
+            name: '@corp/widget',
+            version: '1.2.3',
+            description: 'Internal widget',
+            keywords: ['ui'],
+            modified: '2026-03-01T00:00:00.000Z',
+            maintainers: ['alice', 'bob'],
+          },
+        },
+        {
+          score: 42,
+          entry: {
+            name: 'plain-pkg',
+            version: '0.1.0',
+            description: '',
+            keywords: [],
+            modified: '',
+            homepage: 'https://docs.example.com/plain',
+            maintainers: ['ci-bot'],
+          },
+        },
+      ],
+    })
+  })
+
+  it('returns null for malformed responses', () => {
+    expect(parseRegistrySearchResponse(null)).toBeNull()
+    expect(parseRegistrySearchResponse([])).toBeNull()
+    expect(parseRegistrySearchResponse({})).toBeNull()
   })
 })
 

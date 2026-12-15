@@ -3,7 +3,12 @@ import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
-import { getInventoryStatus, searchCatalog } from '../../../modules/runtime/airgap/server/catalog'
+import {
+  getInventoryStatus,
+  rememberPackument,
+  searchCatalog,
+  type RegistrySearch,
+} from '../../../modules/runtime/airgap/server/catalog'
 
 const updatedAt = '2026-01-01T00:00:00.000Z'
 const index = Array.from({ length: 80 }, (_, i) => ({
@@ -29,8 +34,13 @@ function found(name: string) {
   } as unknown as Packument
 }
 
-const search = (text: string, params: Record<string, string> = {}) =>
-  searchCatalog(new URLSearchParams({ text, ...params }), lookup, 'https://registry.example', dir)
+const search = (
+  text: string,
+  params: Record<string, string> = {},
+  registrySearch?: RegistrySearch,
+  registryUrl = 'https://registry.example',
+) =>
+  searchCatalog(new URLSearchParams({ text, ...params }), lookup, registryUrl, dir, registrySearch)
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'npmx-catalog-'))
@@ -214,5 +224,135 @@ describe('registry inventory', () => {
     expect(await getInventoryStatus()).toEqual({ state: 'ready', updatedAt, count: 0 })
     expect((await search('widget')).total).toBe(0)
     expect(lookup).not.toHaveBeenCalled()
+  })
+})
+
+describe('native registry search and discovered catalog', () => {
+  it('returns private partial matches from native search, remembers them, and supports exact fallback', async () => {
+    const registryUrl = 'https://native-search.example'
+    const registrySearch = vi.fn<RegistrySearch>(async ({ text, from }) => {
+      if (text === 'widget' && from === 0) {
+        return Response.json({
+          total: 3,
+          objects: [
+            { package: { name: '@corp/widget-core', version: '1.0.0' }, searchScore: 10 },
+            { package: { name: 'internal-widget-ui', version: '2.1.0' }, searchScore: 8 },
+          ],
+        })
+      }
+      if (text === 'widget' && from === 2) {
+        return Response.json({
+          total: 3,
+          objects: [{ package: { name: '@corp/widget-cli', version: '0.5.0' }, searchScore: 5 }],
+        })
+      }
+      return Response.json({ total: 0, objects: [] })
+    })
+
+    const first = await search('widget', { size: '2' }, registrySearch, registryUrl)
+    expect(first.catalog.source).toBe('registry')
+    expect(first.objects.map(hit => hit.package.name)).toEqual([
+      '@corp/widget-core',
+      'internal-widget-ui',
+    ])
+    expect(first.total).toBe(3)
+
+    const second = await search('widget', { from: '2', size: '2' }, registrySearch, registryUrl)
+    expect(registrySearch).toHaveBeenNthCalledWith(
+      2,
+      { text: 'widget', size: 2, from: 2 },
+      undefined,
+    )
+    expect(second.objects.map(hit => hit.package.name)).toEqual(['@corp/widget-cli'])
+
+    // Even if native search omits an exact package name, lookup supplies it first.
+    lookup.mockResolvedValueOnce(found('exact-only'))
+    const exact = await search('exact-only', {}, registrySearch, registryUrl)
+    expect(exact.catalog.source).toBe('registry')
+    expect(exact.objects.map(hit => hit.package.name)).toEqual(['exact-only'])
+
+    // Missing exact names reuse the negative cache across repeated native searches.
+    const lookupsBeforeAbsent = lookup.mock.calls.length
+    expect((await search('absent-only', {}, registrySearch, registryUrl)).total).toBe(0)
+    expect((await search('absent-only', {}, registrySearch, registryUrl)).total).toBe(0)
+    expect(lookup.mock.calls.length - lookupsBeforeAbsent).toBe(1)
+
+    // Remembered native results remain partially searchable without native search.
+    const discovered = await search('widget', {}, undefined, registryUrl)
+    expect(discovered.catalog.source).toBe('bundled')
+    expect(discovered.objects.map(hit => hit.package.name)).toEqual([
+      '@corp/widget-cli',
+      '@corp/widget-core',
+      'internal-widget-ui',
+    ])
+  })
+
+  it('filters scope queries and retries bare @scope/ when scope: returns empty', async () => {
+    const registryUrl = 'https://scope-search.example'
+    const registrySearch = vi.fn<RegistrySearch>(async ({ text }) => {
+      if (text === 'scope:corp') return Response.json({ total: 0, objects: [] })
+      if (text === '@corp/') {
+        return Response.json({
+          total: 2,
+          objects: [
+            { package: { name: '@corp/alpha', version: '1.0.0' }, searchScore: 5 },
+            { package: { name: 'unrelated-corp', version: '1.0.0' }, searchScore: 3 },
+          ],
+        })
+      }
+      return Response.json({ total: 0, objects: [] })
+    })
+
+    const result = await search('scope:corp', {}, registrySearch, registryUrl)
+    expect(registrySearch.mock.calls.map(([q]) => q.text)).toEqual(['scope:corp', '@corp/'])
+    expect(result.objects.map(hit => hit.package.name)).toEqual(['@corp/alpha'])
+    expect(result.total).toBe(1)
+  })
+
+  it.each([404, 405, 501])(
+    'caches %i as unsupported and falls back to discovered and bundled search',
+    async status => {
+      const registryUrl = `https://unsupported-${status}.example`
+      const registrySearch = vi.fn<RegistrySearch>(async () => new Response(null, { status }))
+      await rememberPackument(found('@corp/widget-private'), registryUrl, dir)
+
+      const first = await search('widget', {}, registrySearch, registryUrl)
+      expect(first.catalog.source).toBe('bundled')
+      expect(first.objects.map(hit => hit.package.name)).toEqual(['@corp/widget-private'])
+
+      const second = await search('widget', {}, registrySearch, registryUrl)
+      expect(second.catalog.source).toBe('bundled')
+      expect(registrySearch).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each([401, 403])('propagates %i from native registry search', async status => {
+    const registryUrl = `https://auth-${status}.example`
+    const registrySearch = vi.fn<RegistrySearch>(async () => new Response(null, { status }))
+    await expect(search('widget', {}, registrySearch, registryUrl)).rejects.toMatchObject({
+      statusCode: status,
+      message: 'Registry search failed',
+    })
+  })
+
+  it('falls back on 5xx/empty native search and discovers visited packages without native search', async () => {
+    const registryUrl = 'https://fallback-5xx.example'
+    const registrySearch = vi.fn<RegistrySearch>(async () => new Response(null, { status: 502 }))
+    await rememberPackument(found('@corp/airgap-tool'), registryUrl, dir)
+    await rememberPackument(found('unindexed-tool'), registryUrl, dir)
+
+    const result = await search('tool', {}, registrySearch, registryUrl)
+    expect(result.catalog.source).toBe('bundled')
+    expect(result.objects.map(hit => hit.package.name)).toEqual([
+      '@corp/airgap-tool',
+      'unindexed-tool',
+    ])
+
+    // Outages in exact/candidate lookup still propagate cleanly.
+    lookup.mockRejectedValueOnce({ statusCode: 503 })
+    await expect(search('missing-pkg', {}, registrySearch, registryUrl)).rejects.toMatchObject({
+      statusCode: 503,
+      message: 'Registry search failed',
+    })
   })
 })

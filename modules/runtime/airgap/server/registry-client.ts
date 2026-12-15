@@ -1,11 +1,11 @@
 import { createTaskLimiter } from '#shared/utils/async'
+import { parsePrivateRegistryBaseUrl } from '#shared/utils/registry-source'
 import { NPM_REGISTRY_ORIGIN } from '../outbound'
 
 // Imported by the outbound plugin before it restricts global fetch to local routes.
 // Keep the network transport private and construct every destination here.
 const networkFetch = globalThis.fetch
 const UNSAFE_URL = /[?#\\\s]|%(?:25|2e|5c)|\/\.{1,2}(?:\/|$)/i
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
 const MAX_CONCURRENT = 16
 const MAX_IN_FLIGHT_BYTES = 128 * 1024 * 1024
 const MAX_METADATA_BYTES = 32 * 1024 * 1024
@@ -19,19 +19,11 @@ export const INSTALL_V1 = 'application/vnd.npm.install-v1+json'
 
 export function registryBaseUrl(): string {
   const { registryUrl } = useRuntimeConfig()
-  const base = URL.parse(registryUrl)
-  if (
-    !base ||
-    (base.protocol !== 'https:' && !(base.protocol === 'http:' && LOOPBACK.has(base.hostname))) ||
-    base.hostname.replace(/\.$/, '') === 'registry.npmjs.org' ||
-    base.username ||
-    base.password ||
-    UNSAFE_URL.test(registryUrl) ||
-    /%2f/i.test(registryUrl)
-  ) {
+  const baseUrl = parsePrivateRegistryBaseUrl(registryUrl)
+  if (!baseUrl) {
     throw new Error('Set NUXT_REGISTRY_URL to a private registry URL without credentials')
   }
-  return base.href.replace(/\/$/, '')
+  return baseUrl
 }
 
 interface PackageRequest {
@@ -99,15 +91,33 @@ export async function registryMetadata(name: string, abbreviated: boolean): Prom
   )
 }
 
+export async function registrySearch(
+  query: { text: string; size: number; from: number },
+  signal?: AbortSignal | null,
+): Promise<Response> {
+  const text = query.text.trim()
+  if (!text || text.length > 256) {
+    throw createError({ statusCode: 400, message: 'Invalid search query' })
+  }
+  const size = Math.max(1, Math.min(Math.floor(query.size) || 20, 250))
+  const from = Math.max(0, Math.min(Math.floor(query.from) || 0, 10_000))
+  const url = new URL(`${registryBaseUrl()}/-/v1/search`)
+  url.searchParams.set('text', text)
+  url.searchParams.set('size', String(size))
+  url.searchParams.set('from', String(from))
+  return readRegistry(url.href, 'application/json', signal, 10_000)
+}
+
 /** Caller headers, upstream errors and redirects stay private. */
 async function readRegistry(
   url: string,
   accept: string,
   signal?: AbortSignal | null,
+  timeoutMs?: number,
 ): Promise<Response> {
   const tarball = accept === 'application/octet-stream'
   const limit = tarball ? MAX_TARBALL_BYTES : MAX_METADATA_BYTES
-  const timeout = AbortSignal.timeout(tarball ? 30_000 : 15_000)
+  const timeout = AbortSignal.timeout(timeoutMs ?? (tarball ? 30_000 : 15_000))
   // Queue time counts against the deadline, including time spent behind other searches.
   return runRead(async () => {
     let bytes = 0

@@ -118,6 +118,7 @@ export default defineNuxtModule({
       ['/_download/**', 'download.get'],
       ['/_airgap/live', 'live.get'],
       ['/_airgap/ready', 'ready.get'],
+      ['/_airgap/source', 'source.get'],
     ]) {
       addServerHandler({
         route,
@@ -126,6 +127,7 @@ export default defineNuxtModule({
       })
     }
     addPlugin(resolver.resolve('./runtime/airgap/app/outbound-fetch.client'))
+    addPlugin(resolver.resolve('./runtime/airgap/app/registry-source.server'))
 
     // Drop the Vercel analytics scripts and the routes that forward them to npmx.dev.
     nuxt.hook('app:resolve', app => {
@@ -134,8 +136,15 @@ export default defineNuxtModule({
       )
     })
     for (const route of Object.keys(nuxt.options.routeRules ?? {})) {
-      if (route.startsWith('/_v/') || route === '/_avatar/**')
+      if (
+        route.startsWith('/_v/') ||
+        route === '/_avatar/**' ||
+        route === '/package/**' ||
+        route === '/package/:name/_payload.json' ||
+        route === '/package/:org/:name/_payload.json'
+      ) {
         delete nuxt.options.routeRules![route]
+      }
     }
     for (const route of ['/oauth-client-metadata.json', '/.well-known/jwks.json']) {
       nuxt.options.routeRules![route] = { prerender: false }

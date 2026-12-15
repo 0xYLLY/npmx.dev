@@ -43,6 +43,7 @@ export default defineNuxtConfig({
     oauthJwkOne: process.env.OAUTH_JWK_ONE || undefined,
     // Private npm registry used by air-gapped builds (see modules/airgap.ts)
     registryUrl: '',
+    registryWebUrl: '',
     registryToken: '',
     airgapInventoryPath: '',
     airgapAdvisoryPath: '',

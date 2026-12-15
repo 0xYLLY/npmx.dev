@@ -2,6 +2,11 @@
 import { LinkBase } from '#components'
 import type { NavigationConfig, NavigationConfigWithGroups } from '~/types'
 import { NPMX_DOCS_SITE } from '#shared/utils/constants'
+import {
+  cancelHomeSearchFocusHandoff,
+  completeHomeSearchFocusHandoff,
+  hasPendingHomeSearchFocusHandoff,
+} from '~/utils/search-focus-handoff'
 
 const discord = useDiscordLink()
 const { open: openCommandPalette } = useCommandPalette()
@@ -218,11 +223,21 @@ function expandMobileSearch() {
 watch(
   isOnSearchPage,
   visible => {
-    if (!visible) return
+    if (!visible) {
+      cancelHomeSearchFocusHandoff()
+      return
+    }
 
-    searchBoxRef.value?.focus()
+    searchBoxRef.value?.focus({ caretToEnd: true })
     nextTick(() => {
-      searchBoxRef.value?.focus()
+      searchBoxRef.value?.focus({ caretToEnd: true })
+      if (
+        hasPendingHomeSearchFocusHandoff() &&
+        (!document.startViewTransition ||
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+      ) {
+        completeHomeSearchFocusHandoff()
+      }
     })
   },
   { flush: 'sync' },

@@ -428,6 +428,7 @@
     "error": "Error",
     "view_on": {
       "npm": "View on npm",
+      "registry": "View on {name}",
       "github": "View on GitHub",
       "gitlab": "View on GitLab",
       "bitbucket": "View on Bitbucket",

@@ -778,7 +778,11 @@ onBeforeUnmount(() => {
               {{ $t('search.inventory_date', { date: $d(new Date(inventory.updatedAt)) }) }}
               <span v-if="inventory.state === 'stale'">{{ $t('search.inventory_stale') }}</span>
             </p>
-            <p v-else-if="inventory?.state === 'disabled'">{{ $t('search.catalog_limited') }}</p>
+            <p
+              v-else-if="inventory?.state === 'disabled' && results?.catalog?.source !== 'registry'"
+            >
+              {{ $t('search.catalog_limited') }}
+            </p>
             <p v-if="catalogError">{{ $t('search.catalog_error') }}</p>
             <p v-else-if="partial">
               {{ $t('search.catalog_partial', { count: $n(resultCount) }) }}

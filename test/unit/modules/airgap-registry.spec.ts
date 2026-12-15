@@ -8,7 +8,11 @@ const archive = '/@scope/pkg/-/pkg-1.0.0.tgz'
 const network = vi.fn<typeof fetch>()
 const config = { registryUrl: base, registryToken: 'fixture', availabilityDir: '' }
 const searchCatalog = vi.fn()
-vi.mock('../../../modules/runtime/airgap/server/catalog', () => ({ searchCatalog }))
+const rememberPackument = vi.fn(async () => {})
+vi.mock('../../../modules/runtime/airgap/server/catalog', () => ({
+  searchCatalog,
+  rememberPackument,
+}))
 
 beforeEach(() => {
   vi.stubGlobal('fetch', network)
@@ -198,6 +202,49 @@ describe('registry client', () => {
     const results = await Promise.allSettled([first, second])
     expect(results.map(result => result.status)).toEqual(['rejected', 'rejected'])
   })
+
+  it('confines native registrySearch to the repository search endpoint and sanitizes inputs', async () => {
+    const { registrySearch } =
+      await import('../../../modules/runtime/airgap/server/registry-client')
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout')
+    try {
+      network.mockResolvedValueOnce(Response.json({ objects: [], total: 0 }))
+      const controller = new AbortController()
+      const response = await registrySearch(
+        { text: '  @corp/widget  ', size: 999, from: -5 },
+        controller.signal,
+      )
+      expect(response.ok).toBe(true)
+      expect(timeoutSpy).toHaveBeenCalledWith(10_000)
+      const [url, options] = network.mock.calls[0]!
+      expect(url).toBe(`${base}/-/v1/search?text=%40corp%2Fwidget&size=250&from=0`)
+      expect(options).toMatchObject({ redirect: 'error', credentials: 'omit' })
+      expect(Object.fromEntries(new Headers(options?.headers))).toEqual({
+        accept: 'application/json',
+        authorization: 'Bearer fixture',
+      })
+      controller.abort()
+      expect(options?.signal?.aborted).toBe(true)
+
+      for (const bad of ['', '   ', 'a'.repeat(257)]) {
+        await expect(registrySearch({ text: bad, size: 20, from: 0 })).rejects.toMatchObject({
+          statusCode: 400,
+        })
+      }
+
+      network.mockRejectedValueOnce(new Error('sensitive'))
+      await expect(registrySearch({ text: 'widget', size: 20, from: 0 })).rejects.toMatchObject({
+        message: 'Registry request failed',
+      })
+
+      network.mockResolvedValueOnce(new Response('sensitive', { status: 403 }))
+      const denied = await registrySearch({ text: 'widget', size: 20, from: 0 })
+      expect(denied.status).toBe(403)
+      expect(await denied.text()).toBe('')
+    } finally {
+      timeoutSpy.mockRestore()
+    }
+  })
 })
 
 async function proxy() {
@@ -240,6 +287,7 @@ describe('registry proxy', () => {
       .mockResolvedValueOnce(Response.json({ ...metadata, readme: 'full' }))
     expect(await get('/@scope%2fpkg', abbreviated)).toEqual(metadata)
     expect(await get('/%40scope/pkg')).toHaveProperty('readme', 'full')
+    expect(rememberPackument).toHaveBeenCalledTimes(2)
     expect(await get('/@scope/pkg/latest')).toEqual({ version: '1.0.0' })
     expect(await get('/@scope/pkg', abbreviated)).toEqual(metadata)
     expect(
@@ -290,6 +338,7 @@ describe('registry proxy', () => {
       expect.any(Function),
       base,
       '',
+      expect.any(Function),
     )
     expect(network).not.toHaveBeenCalled()
     network.mockResolvedValueOnce(new Response('archive'))

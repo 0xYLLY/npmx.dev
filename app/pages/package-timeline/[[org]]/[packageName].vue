@@ -131,18 +131,19 @@ const initialLoadError = ref(false)
 const { data: initialTimeline, status: initialStatus } = await useAsyncData(
   `timeline:${packageName.value}:${version.value}:${sort.value}:${stableOnly.value}`,
   () => fetchTimeline({ around: version.value }),
+  { lazy: true },
 )
 
 watch(
-  initialTimeline,
-  data => {
+  [initialTimeline, initialStatus],
+  ([data, nextStatus]) => {
     initialLoadError.value = false
     if (data) {
       listEpoch++
       timelineEntries.value = data.versions
       timelineOffset.value = data.offset
       totalVersions.value = data.total
-    } else {
+    } else if (nextStatus === 'error') {
       initialLoadError.value = true
     }
   },
@@ -654,7 +655,9 @@ useSeoMeta({
 
       <!-- Loading state -->
       <div
-        v-else-if="!timelineEntries.length && initialStatus === 'pending'"
+        v-else-if="
+          !timelineEntries.length && (initialStatus === 'pending' || initialStatus === 'idle')
+        "
         class="py-20 text-center"
       >
         <span class="i-svg-spinners:ring-resize w-5 h-5 text-fg-subtle" />

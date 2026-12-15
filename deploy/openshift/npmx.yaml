@@ -90,6 +90,10 @@ spec:
           env:
             - name: NUXT_REGISTRY_URL
               value: https://<registry-host>/artifactory/api/npm/npm
+            # Optional browser URL template for the package header's external link
+            # (auto-derived for Artifactory from NUXT_REGISTRY_URL; supports {name}, {encodedName}, {version}).
+            # - name: NUXT_REGISTRY_WEB_URL
+            #   value: https://<registry-host>/ui/packages/npm/{name}/{version}
             - name: NUXT_AVAILABILITY_DIR
               value: /data/availability
             - name: NODE_EXTRA_CA_CERTS

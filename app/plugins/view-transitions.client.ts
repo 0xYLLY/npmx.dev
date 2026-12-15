@@ -1,3 +1,8 @@
+import {
+  completeHomeSearchFocusHandoff,
+  hasPendingHomeSearchFocusHandoff,
+} from '~/utils/search-focus-handoff'
+
 /**
  * Scoped View Transitions plugin.
  *
@@ -44,6 +49,12 @@ export default defineNuxtPlugin(nuxtApp => {
     // Skip if browser already handled the visual transition
     if (hasUAVisualTransition) return
 
+    if (transition) {
+      finishTransition?.()
+      transition.skipTransition()
+      resetTransitionState()
+    }
+
     const promise = new Promise<void>(resolve => {
       finishTransition = resolve
     })
@@ -51,38 +62,53 @@ export default defineNuxtPlugin(nuxtApp => {
     let changeRoute: () => void
     const ready = new Promise<void>(resolve => (changeRoute = resolve))
 
-    transition = document.startViewTransition(() => {
+    const currentTransition = document.startViewTransition(() => {
       changeRoute!()
       return promise
     })
+    transition = currentTransition
 
-    transition.ready.catch(handleViewTransitionRejection)
-    transition.updateCallbackDone.catch(handleViewTransitionRejection)
-    transition.finished.catch(handleViewTransitionRejection).finally(resetTransitionState)
+    currentTransition.ready.catch(handleViewTransitionRejection)
+    currentTransition.updateCallbackDone
+      .then(() => {
+        if (toPath === '/search' && hasPendingHomeSearchFocusHandoff()) {
+          completeHomeSearchFocusHandoff({ keepKeyGuard: true })
+        }
+      })
+      .catch(handleViewTransitionRejection)
+    currentTransition.finished.catch(handleViewTransitionRejection).finally(() => {
+      if (toPath === '/search' && hasPendingHomeSearchFocusHandoff()) {
+        completeHomeSearchFocusHandoff()
+      }
+      if (transition === currentTransition) {
+        resetTransitionState()
+      }
+    })
 
-    await nuxtApp.callHook('page:view-transition:start', transition)
+    await nuxtApp.callHook('page:view-transition:start', currentTransition)
 
     return ready
   })
 
-  // Abort on errors
-  router.onError(() => {
+  const abortActiveTransition = () => {
     finishTransition?.()
+    transition?.skipTransition()
     resetTransitionState()
-  })
-  nuxtApp.hook('app:error', () => {
-    finishTransition?.()
-    resetTransitionState()
-  })
-  nuxtApp.hook('vue:error', () => {
-    finishTransition?.()
-    resetTransitionState()
-  })
+    if (hasPendingHomeSearchFocusHandoff()) {
+      completeHomeSearchFocusHandoff()
+    }
+  }
 
-  // Finish when page render completes
+  // Abort on errors
+  router.onError(abortActiveTransition)
+  nuxtApp.hook('app:error', abortActiveTransition)
+  nuxtApp.hook('vue:error', abortActiveTransition)
+
+  // Finish when page render completes so the browser can start the morph animation
   nuxtApp.hook('page:finish', () => {
-    finishTransition?.()
-    resetTransitionState()
+    const resolveTransition = finishTransition
+    finishTransition = undefined
+    resolveTransition?.()
   })
 })
 

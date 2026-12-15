@@ -17,6 +17,10 @@ export interface AvailabilityStore {
   get(name: string): Promise<Availability | undefined>
   /** Registry failures propagate and must never become negative cache entries. */
   check(name: string): Promise<Availability | undefined>
+  /** Persist a confirmed package discovered outside availability checks. */
+  remember?(entry: SearchIndexEntry): Promise<void>
+  /** List confirmed non-expired packages known to this store. */
+  list?(): Promise<SearchIndexEntry[]>
 }
 
 /** A remembered answer, as stored. */

@@ -273,4 +273,60 @@ describe('createAvailabilityStore', () => {
     expect(await store.check('a')).toEqual(entry('a'))
     expect(await store.get('a')).toEqual(entry('a'))
   })
+
+  it('persists remembered packages across restarts, merges richer metadata, and drops misses', async () => {
+    const dir = await temporaryDir()
+    let now = 100
+    const first = makeStore({ dir, ttlMs: 60_000, now: () => now, ...registry({}) })
+    await first.remember?.(
+      entry('@corp/widget', {
+        version: '2.0.0',
+        description: 'Full description',
+        keywords: ['ui'],
+        maintainers: ['alice'],
+      }),
+    )
+    // Sparse abbreviated update with the same version preserves fuller metadata.
+    await first.remember?.(
+      entry('@corp/widget', { version: '2.0.0', description: '', keywords: [] }),
+    )
+
+    const restarted = makeStore({
+      dir,
+      ttlMs: 60_000,
+      now: () => now,
+      ...registry({ '@corp/widget': null }),
+    })
+    expect(await restarted.list?.()).toEqual([
+      expect.objectContaining({
+        name: '@corp/widget',
+        version: '2.0.0',
+        description: 'Full description',
+        keywords: ['ui'],
+        maintainers: ['alice'],
+      }),
+    ])
+    expect(
+      (await readdir(dir, { recursive: true })).filter(name => name.endsWith('.json')),
+    ).toHaveLength(1)
+
+    // A later peer write is picked up when the sync interval elapses.
+    const peer = makeStore({ dir, ttlMs: 60_000, now: () => now, ...registry({}) })
+    await peer.remember?.(entry('private-core', { version: '1.0.0', description: 'Peer entry' }))
+    now += 31_000
+    const listed = await restarted.list?.()
+    expect(listed?.map(item => item.name).sort()).toEqual(['@corp/widget', 'private-core'])
+
+    // Expired positive entries stay discoverable in list() while get() requires re-verification.
+    now += 61_000
+    expect(await restarted.get('@corp/widget')).toBeUndefined()
+    expect((await restarted.list?.())?.map(item => item.name).sort()).toEqual([
+      '@corp/widget',
+      'private-core',
+    ])
+
+    // A 404 check removes the package from the discovered list.
+    await restarted.check('@corp/widget')
+    expect((await restarted.list?.())?.map(item => item.name)).toEqual(['private-core'])
+  })
 })

@@ -41,6 +41,11 @@ if (requestedVersion.value) {
 const { data: resolvedVersion, status: resolvedStatus } = await useResolvedVersion(
   packageName,
   requestedVersion,
+  { lazy: true },
+)
+
+const hasResolvedVersion = computed(
+  () => resolvedStatus.value === 'success' && Boolean(resolvedVersion.value),
 )
 
 if (!airgap) {
@@ -60,13 +65,20 @@ if (import.meta.server) {
 }
 
 // Fetch README for specific version if requested; otherwise, latest
-const { data: readmeData, status: readmeStatus } = useLazyFetch<ReadmeResponse>(
+const {
+  data: readmeData,
+  status: readmeStatus,
+  execute: fetchReadme,
+} = useLazyFetch<ReadmeResponse>(
   () => {
     const base = `/api/registry/readme/${packageName.value}`
     const version = resolvedVersion.value
     return version ? `${base}/v/${version}` : base
   },
   {
+    immediate: hasResolvedVersion.value,
+    enabled: hasResolvedVersion,
+    watch: false,
     default: () => ({
       html: '',
       mdExists: false,
@@ -152,13 +164,18 @@ if (import.meta.client) {
   )
 }
 
-const { data: skillsData } = useLazyFetch<SkillsListResponse>(
+const { data: skillsData, execute: fetchSkills } = useLazyFetch<SkillsListResponse>(
   () => {
     const base = `/skills/${packageName.value}`
     const version = resolvedVersion.value
     return version ? `${base}/v/${version}` : base
   },
-  { default: () => ({ package: '', version: '', skills: [] }) },
+  {
+    immediate: hasResolvedVersion.value,
+    enabled: hasResolvedVersion,
+    watch: false,
+    default: () => ({ package: '', version: '', skills: [] }),
+  },
 )
 
 const { data: packageAnalysis } = usePackageAnalysis(packageName, requestedVersion)
@@ -194,7 +211,28 @@ const {
   data: pkg,
   status,
   error,
-} = usePackage(packageName, () => resolvedVersion.value ?? requestedVersion.value)
+  execute: fetchPackage,
+} = usePackage(packageName, () => resolvedVersion.value ?? requestedVersion.value, {
+  immediate: hasResolvedVersion.value,
+  enabled: hasResolvedVersion,
+})
+
+if (import.meta.client) {
+  let loadedTarget = hasResolvedVersion.value ? `${packageName.value}@${resolvedVersion.value}` : ''
+  watch(
+    [packageName, resolvedVersion, resolvedStatus],
+    ([name, version, nextStatus]) => {
+      if (!version || nextStatus !== 'success') return
+      const target = `${name}@${version}`
+      if (target === loadedTarget && status.value !== 'idle') return
+      loadedTarget = target
+      fetchPackage({ dedupe: 'defer' })
+      fetchReadme()
+      fetchSkills()
+    },
+    { immediate: true },
+  )
+}
 
 const { data: licenseChangeData } = useLicenseChanges(packageName, resolvedVersion)
 
@@ -259,6 +297,47 @@ const route = useRoute()
 // Gates template rendering only — data fetches intentionally still run.
 // immediate is set once at mount — skipped requests won't re-fire on navigation, leaving data permanently missing.
 const isVersionsRoute = computed(() => route.name === 'package-versions')
+
+const isPackageLoading = computed(
+  () =>
+    resolvedStatus.value === 'pending' ||
+    (resolvedStatus.value === 'idle' && !resolvedVersion.value) ||
+    status.value === 'pending' ||
+    (hasResolvedVersion.value && status.value === 'idle'),
+)
+
+if (import.meta.client) {
+  const nuxtApp = useNuxtApp()
+  const loadingIndicator = useLoadingIndicator()
+  let droveIndicator = false
+  watch(
+    () => !isVersionsRoute.value && isPackageLoading.value,
+    loading => {
+      if (loading) {
+        droveIndicator = true
+        loadingIndicator.start()
+      } else if (droveIndicator) {
+        droveIndicator = false
+        loadingIndicator.finish({
+          error: resolvedStatus.value === 'error' || status.value === 'error',
+        })
+      }
+    },
+    { immediate: true },
+  )
+  const unhookLoadingEnd = nuxtApp.hook('page:loading:end', () => {
+    if (droveIndicator && !isVersionsRoute.value && isPackageLoading.value) {
+      loadingIndicator.start()
+    }
+  })
+  onBeforeUnmount(() => {
+    unhookLoadingEnd()
+    if (droveIndicator) {
+      droveIndicator = false
+      loadingIndicator.finish()
+    }
+  })
+}
 
 const displayVersion = computed(() => pkg.value?.requestedVersion ?? null)
 
@@ -502,7 +581,7 @@ const showSkeleton = shallowRef(false)
     </ButtonBase>
   </DevOnly>
   <main v-if="!isVersionsRoute" class="flex-1 pb-8">
-    <PackageSkeleton v-if="showSkeleton || status === 'pending'" />
+    <PackageSkeleton v-if="showSkeleton || isPackageLoading" />
 
     <template v-else-if="pkg">
       <PackageHeader

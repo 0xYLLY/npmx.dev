@@ -42,7 +42,19 @@ const el = useTemplateRef('el')
 const keyboardShortcutsEnabled = useKeyboardShortcuts()
 
 defineExpose({
-  focus: () => el.value?.focus(),
+  focus: (options?: { caretToEnd?: boolean }) => {
+    const input = el.value
+    if (!input) return
+    input.focus()
+    if (options?.caretToEnd) {
+      const length = input.value.length
+      try {
+        input.setSelectionRange(length, length)
+      } catch {
+        // Some input types do not support selection ranges
+      }
+    }
+  },
   blur: () => el.value?.blur(),
 })
 

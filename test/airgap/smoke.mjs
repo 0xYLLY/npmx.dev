@@ -85,6 +85,13 @@ async function pages() {
 }
 
 async function packageChecks() {
+  assert.deepEqual(await json('/_airgap/source'), {
+    source: {
+      kind: 'registry',
+      baseUrl: registry.url,
+      label: '127.0.0.1',
+    },
+  })
   const pkg = `${scoped}/v/${latest}`
   assert.equal((await json('/_registry/@fixture%2Fwidget/latest')).version, latest)
   assert.equal((await json(`/_meta/${scoped}@1.0.0`)).version, '1.0.0')
@@ -118,6 +125,12 @@ try {
   const before = registry.requests.length
   await withServer(async () => {
     assert.deepEqual(await pages(), cold)
+    // Discovered scoped package remains searchable by partial name across restarts.
+    const partial = await json('/_registry/-/v1/search?text=widget&size=5&from=0')
+    assert.deepEqual(
+      partial.objects.map(item => item.package.name),
+      [scoped],
+    )
   })
   const warm = registry.requests.slice(before)
   assert.ok(

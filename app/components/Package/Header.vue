@@ -85,6 +85,19 @@ const publishTrustStatus = computed(
     (props.resolvedVersion && props.pkg?.versions[props.resolvedVersion]?.trustStatus) || undefined,
 )
 
+const { airgap } = useRuntimeConfig().public
+const { sourceLink } = usePackageSourceLink(packageName, {
+  requestedVersion,
+  resolvedVersion: () => props.resolvedVersion,
+})
+const sourceLinkLabel = computed(() => {
+  const link = sourceLink.value
+  if (!link) return ''
+  return link.kind === 'npm'
+    ? $t('common.view_on.npm')
+    : $t('common.view_on.registry', { name: link.label })
+})
+
 const { announce } = useCommandPalette()
 
 useCommandPaletteContextCommands(
@@ -119,6 +132,17 @@ useCommandPaletteContextCommands(
       })
     }
 
+    if (airgap && sourceLink.value) {
+      commands.push({
+        id: 'package-link-registry',
+        group: 'links',
+        label: sourceLink.value.label,
+        keywords: [packageName.value, sourceLinkLabel.value],
+        iconClass: 'i-lucide:external-link',
+        href: sourceLink.value.url,
+      })
+    }
+
     if (fundingUrl.value) {
       commands.push({
         id: 'package-link-funding',
@@ -136,7 +160,6 @@ useCommandPaletteContextCommands(
 
 // Docs URL: use our generated API docs
 // API docs, download stats, and likes need services that air-gapped builds can't reach.
-const { airgap } = useRuntimeConfig().public
 
 const docsLink = computed((): RouteLocationRaw | null => {
   if (airgap || !packageName.value || !props.resolvedVersion) return null
@@ -220,37 +243,50 @@ useShortcuts({
   <header class="bg-bg pt-5 pb-1 w-full container">
     <!-- Package name and version -->
     <div class="flex items-baseline justify-between gap-x-2 gap-y-1 flex-wrap min-w-0">
-      <h1
-        class="flex flex-row items-start min-w-0 font-mono text-lg sm:text-3xl font-medium break-words"
-        :title="packageName"
-        dir="ltr"
-      >
-        <CopyToClipboardButton
-          :copied="copiedPkgName"
-          :copy-text="$t('package.copy_name')"
-          @click="copyPkgName()"
+      <div class="flex items-center gap-1.5 min-w-0">
+        <h1
+          class="flex flex-row items-start min-w-0 font-mono text-lg sm:text-3xl font-medium break-words"
+          :title="packageName"
+          dir="ltr"
         >
-          <LinkBase v-if="orgName" :to="{ name: 'org', params: { org: orgName } }">
-            @{{ orgName }}
-          </LinkBase>
-          <span v-if="orgName">/</span>
-          <span :class="{ 'text-fg-muted': !requestedVersion }">
-            {{ orgName ? packageName.replace(`@${orgName}/`, '') : packageName }}
-          </span>
-        </CopyToClipboardButton>
-        <template v-if="requestedVersion && resolvedVersion">
-          <span class="text-fg-subtle">@</span>
           <CopyToClipboardButton
-            :copied="copiedPkgVersion"
-            :copy-text="$t('package.copy_version')"
-            :title="resolvedVersion"
-            @click="copyPkgVersion()"
-            class="text-fg-subtle"
+            :copied="copiedPkgName"
+            :copy-text="$t('package.copy_name')"
+            @click="copyPkgName()"
           >
-            {{ resolvedVersion }}
+            <LinkBase v-if="orgName" :to="{ name: 'org', params: { org: orgName } }">
+              @{{ orgName }}
+            </LinkBase>
+            <span v-if="orgName">/</span>
+            <span :class="{ 'text-fg-muted': !requestedVersion }">
+              {{ orgName ? packageName.replace(`@${orgName}/`, '') : packageName }}
+            </span>
           </CopyToClipboardButton>
-        </template>
-      </h1>
+          <template v-if="requestedVersion && resolvedVersion">
+            <span class="text-fg-subtle">@</span>
+            <CopyToClipboardButton
+              :copied="copiedPkgVersion"
+              :copy-text="$t('package.copy_version')"
+              :title="resolvedVersion"
+              @click="copyPkgVersion()"
+              class="text-fg-subtle"
+            >
+              {{ resolvedVersion }}
+            </CopyToClipboardButton>
+          </template>
+        </h1>
+        <a
+          v-if="sourceLink"
+          :href="sourceLink.url"
+          target="_blank"
+          rel="noopener noreferrer"
+          :aria-label="sourceLinkLabel"
+          :title="sourceLinkLabel"
+          class="inline-flex items-center justify-center shrink-0 p-1 rounded text-fg-muted hover:text-accent hover:bg-fg/10 focus-visible:text-accent focus-visible:bg-fg/10 focus-visible:outline-accent/70 transition-colors duration-200"
+        >
+          <span class="i-lucide:external-link rtl-flip size-4 sm:size-5" aria-hidden="true" />
+        </a>
+      </div>
       <!-- Package metrics -->
       <div class="flex gap-2 flex-wrap items-stretch">
         <PackageLikes v-if="!airgap" :packageName />

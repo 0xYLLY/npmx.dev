@@ -1,13 +1,14 @@
 import type { Packument } from '#shared/types/npm-registry'
 import { NPM_REGISTRY_ORIGIN, REGISTRY_PROXY_PATH } from '../outbound'
 import { resolveSpecifier } from '../version-meta'
-import { searchCatalog } from './catalog'
+import { rememberPackument, searchCatalog } from './catalog'
 import {
   INSTALL_V1,
   parsePackagePath,
   registryBaseUrl,
   registryFetch,
   registryMetadata,
+  registrySearch,
 } from './registry-client'
 
 const MISSING_PACKAGE_TTL_MS = 5 * 60 * 1000
@@ -44,19 +45,27 @@ const fetchPackument = defineCachedFunction(
   },
 )
 
-async function getPackument(name: string, abbreviated = false): Promise<Packument> {
+async function getPackument(name: string, abbreviated = false, record = true): Promise<Packument> {
   if ((missingPackages.get(name) ?? 0) > Date.now()) {
     throw createError({ statusCode: 404, message: 'Package not found' })
   }
 
   try {
-    return await fetchPackument(name, abbreviated)
+    const packument = await fetchPackument(name, abbreviated)
+    if (record) {
+      void rememberPackument(
+        packument,
+        registryBaseUrl(),
+        useRuntimeConfig().availabilityDir,
+      ).catch(() => {})
+    }
+    return packument
   } catch (error) {
     const statusCode = (error as { statusCode?: number }).statusCode ?? 502
     // Some repositories only support the full media type. Reuse the full cache
     // and only negative-cache a miss after a full lookup.
     if (abbreviated && [400, 404, 406, 415, 501].includes(statusCode)) {
-      return getPackument(name)
+      return getPackument(name, false, record)
     }
     if (statusCode === 404) {
       if (missingPackages.size >= MAX_MISSING_PACKAGES) missingPackages.clear()
@@ -73,9 +82,10 @@ export default defineEventHandler(async event => {
     const { availabilityDir } = useRuntimeConfig(event)
     return searchCatalog(
       searchParams,
-      name => getPackument(name),
+      name => getPackument(name, false, false),
       registryBaseUrl(),
       availabilityDir,
+      (query, signal) => registrySearch(query, signal),
     )
   }
 

@@ -1,6 +1,12 @@
 import type { Packument } from '#shared/types/npm-registry'
 import type { AvailabilityStore } from '../availability'
-import type { CatalogMetadata, InventoryStatus, SearchIndexEntry } from '../search'
+import type {
+  CatalogMetadata,
+  InventoryStatus,
+  ParsedQuery,
+  SearchIndexEntry,
+  SearchPage,
+} from '../search'
 import { readFile, stat } from 'node:fs/promises'
 import * as v from 'valibot'
 import { availablePage } from '../availability'
@@ -8,15 +14,26 @@ import {
   inventorySchema,
   PACKAGE_NAME,
   packumentToSearchIndexEntry,
+  parseRegistrySearchResponse,
+  parseSearchQuery,
   rankIndex,
   searchIndex,
+  toSearchResult,
 } from '../search'
 import { createAvailabilityStore } from './availability-store'
 
 type Lookup = (name: string) => Promise<Packument>
+export type RegistrySearch = (
+  query: { text: string; size: number; from: number },
+  signal?: AbortSignal | null,
+) => Promise<Response>
+
 const CONCURRENCY = 8
 const MAX_CHECKS = 60
 const MAX_SEARCH_SIZE = 250
+const DISCOVERED_BOOST = 10_000
+const UNSUPPORTED_TTL_MS = 10 * 60 * 1000
+const nativeSearchUnsupportedUntil = new Map<string, number>()
 
 function parseInventory(raw: string) {
   const { packages, updatedAt } = v.parse(inventorySchema, JSON.parse(raw))
@@ -120,18 +137,146 @@ async function checkPackage(lookup: Lookup, name: string) {
   }
 }
 
-let availability: { registryUrl: string; dir: string; store: AvailabilityStore } | undefined
-function getStore(registryUrl: string, dir: string, lookup: Lookup) {
+const noopLookup: Lookup = () => {
+  throw createError({ statusCode: 503, message: 'Lookup unavailable' })
+}
+
+let availability:
+  | {
+      registryUrl: string
+      dir: string
+      store: AvailabilityStore
+      lookupRef: { current: Lookup }
+    }
+  | undefined
+
+function getStore(registryUrl: string, dir: string, lookup?: Lookup) {
   if (availability?.registryUrl !== registryUrl || availability.dir !== dir) {
+    const lookupRef = { current: lookup ?? noopLookup }
     const store = createAvailabilityStore({
       registryUrl,
       dir: dir || './.cache/availability',
       ttlMs: 24 * 60 * 60 * 1000,
-      lookup: name => checkPackage(lookup, name),
+      lookup: name => checkPackage(lookupRef.current, name),
     })
-    availability = { registryUrl, dir, store }
+    availability = { registryUrl, dir, store, lookupRef }
+  } else if (lookup) {
+    availability.lookupRef.current = lookup
   }
   return availability.store
+}
+
+export async function rememberPackument(
+  packument: Packument,
+  registryUrl: string,
+  availabilityDir: string,
+): Promise<void> {
+  const entry = packumentToSearchIndexEntry(packument)
+  if (!entry.name || !entry.version || entry.name.length > 214 || !PACKAGE_NAME.test(entry.name)) {
+    return
+  }
+  await getStore(registryUrl, availabilityDir).remember?.(entry)
+}
+
+async function searchRegistry(
+  text: string,
+  parsed: ParsedQuery,
+  registrySearch: RegistrySearch,
+  registryUrl: string,
+  store: AvailabilityStore,
+  { size, from, signal }: { size: number; from: number; signal?: AbortSignal | null },
+): Promise<SearchPage | null> {
+  if (
+    !text ||
+    parsed.unsupported ||
+    parsed.version ||
+    parsed.exact ||
+    (nativeSearchUnsupportedUntil.get(registryUrl) ?? 0) > Date.now()
+  ) {
+    return null
+  }
+
+  async function runNativeQuery(queryText: string) {
+    let response: Response
+    try {
+      response = await registrySearch({ text: queryText, size, from }, signal)
+    } catch (error) {
+      const code = (error as { statusCode?: number } | null)?.statusCode
+      if (code === 401 || code === 403) {
+        throw createError({ statusCode: code, message: 'Registry search failed' })
+      }
+      return null
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw createError({ statusCode: response.status, message: 'Registry search failed' })
+    }
+    if ([404, 405, 501].includes(response.status)) {
+      if (nativeSearchUnsupportedUntil.size >= 100) nativeSearchUnsupportedUntil.clear()
+      nativeSearchUnsupportedUntil.set(registryUrl, Date.now() + UNSUPPORTED_TTL_MS)
+      return null
+    }
+    if (!response.ok) return null
+
+    const raw = await response.json().catch(() => null)
+    const normalized = parseRegistrySearchResponse(raw)
+    if (!normalized) return null
+
+    if (parsed.scope) {
+      const prefix = `@${parsed.scope}/`
+      const filtered = normalized.matches.filter(({ entry }) =>
+        entry.name.toLowerCase().startsWith(prefix),
+      )
+      const removed = normalized.matches.length - filtered.length
+      return {
+        matches: filtered,
+        total: Math.max(filtered.length, normalized.total - removed),
+      }
+    }
+    return normalized
+  }
+
+  let native = await runNativeQuery(text)
+  if (
+    native &&
+    native.matches.length === 0 &&
+    from === 0 &&
+    parsed.scope &&
+    !parsed.terms.length &&
+    !parsed.keywords.length &&
+    !parsed.maintainer
+  ) {
+    native = (await runNativeQuery(`@${parsed.scope}/`)) ?? native
+  }
+  if (!native) return null
+
+  await Promise.all(
+    native.matches.map(({ entry }) =>
+      entry.version ? store.remember?.(entry).catch(() => {}) : undefined,
+    ),
+  )
+
+  const results = native.matches.map(({ entry, score }) => toSearchResult(entry, score))
+  let total = native.total
+
+  const lowerText = text.toLowerCase()
+  if (
+    from === 0 &&
+    lowerText.length <= 214 &&
+    PACKAGE_NAME.test(lowerText) &&
+    !results.some(hit => hit.package.name.toLowerCase() === lowerText)
+  ) {
+    const cached = await store.get(lowerText)
+    const exact = cached === undefined ? await store.check(lowerText) : cached
+    if (exact) {
+      results.unshift(toSearchResult(exact, Number.MAX_SAFE_INTEGER))
+      total = Math.max(total + 1, results.length)
+      if (results.length > size) results.length = size
+    }
+  }
+
+  if (from === 0 && results.length === 0) return null
+
+  return { results, total }
 }
 
 async function searchBundled(
@@ -139,7 +284,63 @@ async function searchBundled(
   store: AvailabilityStore,
   options: { size: number; from: number; continuation?: string },
 ) {
-  const matches: { entry: { name: string }; score: number }[] = rankIndex(await loadIndex(), text)
+  const [bundled, discovered] = await Promise.all([
+    loadIndex(),
+    store.list ? store.list() : Promise.resolve([]),
+  ])
+
+  let candidates: SearchIndexEntry[]
+  const bundledNames = new Set(bundled.map(entry => entry.name.toLowerCase()))
+  if (discovered.length === 0) {
+    candidates = bundled
+  } else {
+    const discoveredByName = new Map(discovered.map(entry => [entry.name.toLowerCase(), entry]))
+    candidates = []
+    for (const entry of bundled) {
+      const live = discoveredByName.get(entry.name.toLowerCase())
+      candidates.push(
+        live
+          ? {
+              ...entry,
+              version: live.version || entry.version,
+              description: live.description || entry.description,
+              keywords: live.keywords.length ? live.keywords : entry.keywords,
+              maintainers: live.maintainers?.length ? live.maintainers : entry.maintainers,
+              modified: live.modified || entry.modified,
+              homepage: live.homepage || entry.homepage,
+              repository: live.repository || entry.repository,
+            }
+          : entry,
+      )
+    }
+    for (const entry of discovered) {
+      if (!bundledNames.has(entry.name.toLowerCase())) {
+        candidates.push(entry)
+      }
+    }
+  }
+
+  const matches: { entry: { name: string }; score: number }[] = rankIndex(candidates, text)
+  if (discovered.length > 0) {
+    let boosted = false
+    for (const match of matches) {
+      if (
+        !bundledNames.has(match.entry.name.toLowerCase()) &&
+        match.score < Number.MAX_SAFE_INTEGER
+      ) {
+        match.score += DISCOVERED_BOOST
+        boosted = true
+      }
+    }
+    if (boosted) {
+      matches.sort(
+        (a, b) =>
+          b.score - a.score ||
+          (a.entry.name < b.entry.name ? -1 : a.entry.name > b.entry.name ? 1 : 0),
+      )
+    }
+  }
+
   const name = text.toLowerCase()
   if (
     name.length <= 214 &&
@@ -160,6 +361,8 @@ export async function searchCatalog(
   lookup: Lookup,
   registryUrl: string,
   availabilityDir: string,
+  registrySearch?: RegistrySearch,
+  signal?: AbortSignal | null,
 ) {
   const text = params.get('text')?.trim() ?? ''
   const size = Math.max(1, Math.min(Math.floor(Number(params.get('size')) || 20), MAX_SEARCH_SIZE))
@@ -170,16 +373,33 @@ export async function searchCatalog(
     throw createError({ statusCode: 503, message: 'Inventory unavailable' })
   }
 
-  const page = snapshot
-    ? searchIndex(snapshot.entries, text, { size, from })
-    : await searchBundled(text, getStore(registryUrl, availabilityDir, lookup), {
-        size,
-        from,
-        continuation,
-      })
+  let page: SearchPage
+  let source: CatalogMetadata['source']
+  if (snapshot) {
+    page = searchIndex(snapshot.entries, text, { size, from })
+    source = 'inventory'
+  } else {
+    const store = getStore(registryUrl, availabilityDir, lookup)
+    const nativePage =
+      !continuation && registrySearch
+        ? await searchRegistry(text, parseSearchQuery(text), registrySearch, registryUrl, store, {
+            size,
+            from,
+            signal,
+          })
+        : null
+    if (nativePage) {
+      page = nativePage
+      source = 'registry'
+    } else {
+      page = await searchBundled(text, store, { size, from, continuation })
+      source = 'bundled'
+    }
+  }
 
   const catalog: CatalogMetadata = {
     inventory: status,
+    source,
     continuation: page.continuation,
     suggestions: [],
   }

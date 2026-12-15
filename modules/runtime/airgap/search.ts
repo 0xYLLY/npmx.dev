@@ -43,6 +43,7 @@ export interface InventoryStatus {
 
 export interface CatalogMetadata {
   inventory: InventoryStatus
+  source?: 'inventory' | 'registry' | 'bundled'
   continuation?: string
   suggestions: { type: 'org' | 'user'; name: string; exists: boolean }[]
 }
@@ -98,13 +99,20 @@ export function packumentToSearchIndexEntry(packument: Packument): SearchIndexEn
   return {
     name: packument.name,
     version,
-    description: (packument.description ?? '').slice(0, MAX_DESCRIPTION_LENGTH),
+    description: ((packument.description ?? manifest?.description) || '').slice(
+      0,
+      MAX_DESCRIPTION_LENGTH,
+    ),
     keywords: (manifest?.keywords ?? packument.keywords ?? []).slice(0, MAX_KEYWORDS),
-    modified: packument.time?.[version] ?? packument.time?.modified ?? '',
+    modified:
+      packument.time?.[version] ??
+      packument.time?.modified ??
+      (packument as { modified?: string }).modified ??
+      '',
     homepage: packument.homepage,
     repository: typeof repository === 'string' ? repository : repository?.url,
     maintainers: (packument.maintainers ?? manifest?.maintainers ?? []).flatMap(
-      person => person.name || [],
+      person => person.name || (person as { username?: string }).username || [],
     ),
   }
 }
@@ -125,7 +133,7 @@ export function toSearchResult(entry: SearchIndexEntry, searchScore: number): Np
   }
 }
 
-interface ParsedQuery {
+export interface ParsedQuery {
   terms: string[]
   keywords: string[]
   maintainer?: string
@@ -135,7 +143,7 @@ interface ParsedQuery {
   unsupported: boolean
 }
 
-function parseQuery(text: string): ParsedQuery {
+export function parseSearchQuery(text: string): ParsedQuery {
   const parsed: ParsedQuery = { terms: [], keywords: [], unsupported: false }
   for (const token of text.toLowerCase().split(/\s+/).filter(Boolean)) {
     const colon = token.indexOf(':')
@@ -159,6 +167,7 @@ function parseQuery(text: string): ParsedQuery {
 /** Text relevance of an entry, or 0 when a term doesn't match anywhere. */
 function relevance(entry: SearchIndexEntry, query: ParsedQuery, fullText: string): number {
   const name = entry.name.toLowerCase()
+  const bareName = name.startsWith('@') ? name.slice(name.indexOf('/') + 1) : name
   if (query.exact && query.exact !== name) return 0
   if (query.scope && !name.startsWith(`@${query.scope}/`)) return 0
   if (query.maintainer && !entry.maintainers?.some(user => user.toLowerCase() === query.maintainer))
@@ -175,7 +184,8 @@ function relevance(entry: SearchIndexEntry, query: ParsedQuery, fullText: string
   let score = 0
   if (fullText) {
     if (name === fullText) score += 1000
-    else if (name.startsWith(fullText)) score += 200
+    else if (bareName === fullText) score += 1000
+    else if (name.startsWith(fullText) || bareName.startsWith(fullText)) score += 200
     else if (name.includes(fullText)) score += 100
   }
 
@@ -209,7 +219,7 @@ export interface SearchMatch {
  * favors widely used packages for the same match quality. Best match first.
  */
 export function rankIndex(entries: readonly SearchIndexEntry[], text: string): SearchMatch[] {
-  const query = parseQuery(text)
+  const query = parseSearchQuery(text)
   if (
     query.unsupported ||
     !(
@@ -256,4 +266,103 @@ export function searchIndex(
       .map(({ entry, score }) => toSearchResult(entry, score)),
     total: matches.length,
   }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function safeHttpUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  const parsed = URL.parse(trimmed)
+  if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) return undefined
+  if (parsed.username || parsed.password) return undefined
+  return trimmed
+}
+
+function extractPersonName(person: unknown): string | undefined {
+  if (!isPlainRecord(person)) return undefined
+  if (typeof person.name === 'string' && person.name.trim()) return person.name.trim()
+  if (typeof person.username === 'string' && person.username.trim()) return person.username.trim()
+  return undefined
+}
+
+function validDateString(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  return trimmed && Number.isFinite(Date.parse(trimmed)) ? trimmed : ''
+}
+
+/** Validates and normalizes an untrusted private-registry `/-/v1/search` JSON response. */
+export function parseRegistrySearchResponse(
+  raw: unknown,
+): { matches: SearchMatch[]; total: number } | null {
+  if (!isPlainRecord(raw) || !Array.isArray(raw.objects)) return null
+
+  const matches: SearchMatch[] = []
+  for (const item of raw.objects) {
+    if (!isPlainRecord(item) || !isPlainRecord(item.package)) continue
+    const pkg = item.package
+    if (typeof pkg.name !== 'string' || pkg.name.length > 214 || !PACKAGE_NAME.test(pkg.name)) {
+      continue
+    }
+
+    const version =
+      typeof pkg.version === 'string' && pkg.version.length <= 256 ? pkg.version.trim() : ''
+    const description =
+      typeof pkg.description === 'string' ? pkg.description.slice(0, MAX_DESCRIPTION_LENGTH) : ''
+    const keywords = Array.isArray(pkg.keywords)
+      ? pkg.keywords
+          .filter((kw): kw is string => typeof kw === 'string' && kw.length > 0)
+          .slice(0, MAX_KEYWORDS)
+      : []
+    const modified = validDateString(pkg.date) || validDateString(item.updated)
+    const links = isPlainRecord(pkg.links) ? pkg.links : null
+    const homepage = links ? safeHttpUrl(links.homepage) : undefined
+    const repository = links ? safeHttpUrl(links.repository) : undefined
+
+    const maintainerNames = new Set<string>()
+    if (Array.isArray(pkg.maintainers)) {
+      for (const person of pkg.maintainers) {
+        const name = extractPersonName(person)
+        if (name) maintainerNames.add(name)
+      }
+    }
+    if (maintainerNames.size === 0) {
+      const publisherName = extractPersonName(pkg.publisher)
+      if (publisherName) maintainerNames.add(publisherName)
+    }
+
+    const entry: SearchIndexEntry = {
+      name: pkg.name,
+      version,
+      description,
+      keywords,
+      modified,
+      ...(homepage ? { homepage } : {}),
+      ...(repository ? { repository } : {}),
+      ...(maintainerNames.size ? { maintainers: Array.from(maintainerNames) } : {}),
+    }
+
+    let score = 0
+    if (typeof item.searchScore === 'number' && Number.isFinite(item.searchScore)) {
+      score = item.searchScore
+    } else if (
+      isPlainRecord(item.score) &&
+      typeof item.score.final === 'number' &&
+      Number.isFinite(item.score.final)
+    ) {
+      score = item.score.final
+    }
+
+    matches.push({ entry, score })
+  }
+
+  const total =
+    typeof raw.total === 'number' && Number.isSafeInteger(raw.total) && raw.total >= matches.length
+      ? raw.total
+      : matches.length
+
+  return { matches, total }
 }
