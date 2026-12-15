@@ -239,8 +239,13 @@ export function useGlobalSearch(place: SearchPlace = 'content') {
   function flushUpdateUrlQuery() {
     // Commit the current query when explicitly submitted (Enter pressed)
     controller.commitSearchQuery.cancel()
-    controller.updateUrlQuery.cancel()
     committedSearchQuery.value = searchQuery.value
+    // With instant search the URL already follows the input, so only flush a pending
+    // update. Navigating here would cancel the search page's Enter-to-package navigation.
+    if (settings.value.instantSearch) {
+      if (controller.updateUrlQuery.isPending()) controller.updateUrlQuery.flush()
+      return
+    }
     updateUrlQueryImpl(searchQuery.value, searchProvider.value, place)
   }
 
