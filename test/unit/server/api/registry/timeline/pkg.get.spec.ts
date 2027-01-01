@@ -408,6 +408,14 @@ describe('timeline API', () => {
     expect(v.tags).toEqual([])
   })
 
+  it('returns an empty timeline when the registry omits all timestamps', async () => {
+    routerParam = 'my-pkg'
+    queryParams = { around: '1.0.0' }
+    fetchNpmPackageMock.mockResolvedValue({ versions: { '1.0.0': { version: '1.0.0' } } })
+
+    expect(await handler(fakeEvent)).toEqual({ versions: [], total: 0, offset: 0 })
+  })
+
   it('skips versions without a time entry', async () => {
     routerParam = 'my-pkg'
 

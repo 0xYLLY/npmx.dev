@@ -92,8 +92,7 @@ export type SlimVersion = Pick<SlimPackumentVersion, 'version' | 'deprecated' | 
  * Slimmed down Packument for client-side use.
  * Strips unnecessary fields to reduce payload size.
  * - readme removed (fetched separately)
- * - versions limited to dist-tag versions only
- * - time limited to dist-tag versions
+ * - versions and timestamps limited to recent, tagged and requested releases
  */
 export interface SlimPackument {
   '_id': string
@@ -125,7 +124,7 @@ export interface SlimPackument {
   'storybook'?: { url: string }
   /** current version */
   'requestedVersion': SlimPackumentVersion | null
-  /** Only includes dist-tag versions (with installScripts info added per version) */
+  /** Summaries of recent, tagged and requested versions */
   'versions': Record<string, SlimVersion>
   /**
    * Publish security downgrade for the requested version, or `null`.

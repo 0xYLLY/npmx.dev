@@ -9,13 +9,14 @@ const props = defineProps<{
 }>()
 
 const loading = shallowRef(false)
+const { airgap } = useRuntimeConfig().public
 
 async function downloadPackage() {
   if (loading.value) return
   loading.value = true
 
   try {
-    await downloadPackageTarball(props.packageName, props.version)
+    await downloadPackageTarball(props.packageName, props.version, { airgap })
   } finally {
     loading.value = false
   }

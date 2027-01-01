@@ -56,6 +56,8 @@ onBeforeUnmount(() => {
 })
 
 const navExtraOffsetStyle = { '--package-nav-extra': '0px' }
+const headerActionClass =
+  'inline-flex items-center justify-center shrink-0 p-1 rounded text-fg-muted hover:text-accent hover:bg-fg/10 focus-visible:text-accent focus-visible:bg-fg/10 focus-visible:outline-accent/70 transition-colors duration-200'
 
 const { y: scrollY } = useScroll(window)
 const showScrollToTop = computed(() => scrollY.value > SCROLL_TO_TOP_THRESHOLD)
@@ -80,12 +82,38 @@ const { copied: copiedPkgVersion, copy: copyPkgVersion } = useClipboard({
   copiedDuring: 2000,
 })
 
+const packageSpec = computed(() =>
+  packageName.value && props.resolvedVersion ? `${packageName.value}@${props.resolvedVersion}` : '',
+)
+const { copied: copiedPkgSpec, copy: copyPkgSpec } = useClipboard({
+  source: packageSpec,
+  copiedDuring: 2000,
+})
+
 const publishTrustStatus = computed(
   () =>
     (props.resolvedVersion && props.pkg?.versions[props.resolvedVersion]?.trustStatus) || undefined,
 )
 
+const { airgap } = useRuntimeConfig().public
+const { sourceLink } = usePackageSourceLink(packageName, {
+  requestedVersion,
+  resolvedVersion: () => props.resolvedVersion,
+})
+const sourceLinkLabel = computed(() => {
+  const link = sourceLink.value
+  if (!link) return ''
+  return link.kind === 'npm'
+    ? $t('common.view_on.npm')
+    : $t('common.view_on.registry', { name: link.label })
+})
+
 const { announce } = useCommandPalette()
+
+async function copyPackageSpec() {
+  await copyPkgSpec()
+  if (copiedPkgSpec.value) announce($t('command_palette.announcements.copied_to_clipboard'))
+}
 
 useCommandPaletteContextCommands(
   computed((): CommandPaletteContextCommandInput[] => {
@@ -105,7 +133,7 @@ useCommandPaletteContextCommands(
       },
     ]
 
-    if (props.resolvedVersion) {
+    if (packageSpec.value) {
       commands.push({
         id: 'package-copy-version',
         group: 'package',
@@ -116,6 +144,25 @@ useCommandPaletteContextCommands(
           copyPkgVersion()
           announce($t('command_palette.announcements.copied_to_clipboard'))
         },
+      })
+      commands.push({
+        id: 'package-copy-spec',
+        group: 'package',
+        label: $t('package.copy_spec'),
+        keywords: [packageSpec.value],
+        iconClass: 'i-lucide:copy',
+        action: copyPackageSpec,
+      })
+    }
+
+    if (airgap && sourceLink.value) {
+      commands.push({
+        id: 'package-link-registry',
+        group: 'links',
+        label: sourceLink.value.label,
+        keywords: [packageName.value, sourceLinkLabel.value],
+        iconClass: 'i-lucide:external-link',
+        href: sourceLink.value.url,
       })
     }
 
@@ -135,8 +182,10 @@ useCommandPaletteContextCommands(
 )
 
 // Docs URL: use our generated API docs
+// API docs, download stats, and likes need services that air-gapped builds can't reach.
+
 const docsLink = computed((): RouteLocationRaw | null => {
-  if (!packageName.value || !props.resolvedVersion) return null
+  if (airgap || !packageName.value || !props.resolvedVersion) return null
 
   return docsRoute(packageName.value, props.resolvedVersion)
 })
@@ -197,7 +246,7 @@ const timelineLink = computed((): RouteLocationRaw | null => {
 })
 
 const statsLink = computed((): RouteLocationRaw | null => {
-  if (!packageName.value || props.resolvedVersion == null) return null
+  if (airgap || !packageName.value || props.resolvedVersion == null) return null
   return packageStatsRoute(packageName.value, props.resolvedVersion)
 })
 
@@ -217,40 +266,70 @@ useShortcuts({
   <header class="bg-bg pt-5 pb-1 w-full container">
     <!-- Package name and version -->
     <div class="flex items-baseline justify-between gap-x-2 gap-y-1 flex-wrap min-w-0">
-      <h1
-        class="flex flex-row items-start min-w-0 font-mono text-lg sm:text-3xl font-medium break-words"
-        :title="packageName"
-        dir="ltr"
-      >
-        <CopyToClipboardButton
-          :copied="copiedPkgName"
-          :copy-text="$t('package.copy_name')"
-          @click="copyPkgName()"
+      <div class="flex items-center gap-1.5 min-w-0">
+        <h1
+          class="flex flex-wrap items-start min-w-0 font-mono text-lg sm:text-3xl font-medium break-words"
+          :title="packageName"
+          dir="ltr"
         >
-          <LinkBase v-if="orgName" :to="{ name: 'org', params: { org: orgName } }">
-            @{{ orgName }}
-          </LinkBase>
-          <span v-if="orgName">/</span>
-          <span :class="{ 'text-fg-muted': !requestedVersion }">
-            {{ orgName ? packageName.replace(`@${orgName}/`, '') : packageName }}
-          </span>
-        </CopyToClipboardButton>
-        <template v-if="requestedVersion && resolvedVersion">
-          <span class="text-fg-subtle">@</span>
           <CopyToClipboardButton
-            :copied="copiedPkgVersion"
-            :copy-text="$t('package.copy_version')"
-            :title="resolvedVersion"
-            @click="copyPkgVersion()"
-            class="text-fg-subtle"
+            class="min-w-0"
+            :copied="copiedPkgName"
+            :copy-text="$t('package.copy_name')"
+            :aria-label-copy="$t('package.copy_name')"
+            @click="copyPkgName()"
           >
-            {{ resolvedVersion }}
+            <LinkBase v-if="orgName" :to="{ name: 'org', params: { org: orgName } }">
+              @{{ orgName }}
+            </LinkBase>
+            <span v-if="orgName">/</span>
+            <span :class="{ 'text-fg-muted': !requestedVersion }">
+              {{ orgName ? packageName.replace(`@${orgName}/`, '') : packageName }}
+            </span>
           </CopyToClipboardButton>
-        </template>
-      </h1>
+          <div v-if="requestedVersion && resolvedVersion" class="flex min-w-0 text-fg-subtle">
+            <span>@</span>
+            <CopyToClipboardButton
+              :copied="copiedPkgVersion"
+              :copy-text="$t('package.copy_version')"
+              :aria-label-copy="$t('package.copy_version')"
+              :title="resolvedVersion"
+              @click="copyPkgVersion()"
+              class="min-w-0"
+            >
+              {{ resolvedVersion }}
+            </CopyToClipboardButton>
+          </div>
+        </h1>
+        <button
+          v-if="packageSpec"
+          type="button"
+          :aria-label="$t('package.copy_spec')"
+          :title="copiedPkgSpec ? $t('common.copied') : $t('package.copy_spec')"
+          :class="headerActionClass"
+          @click="copyPackageSpec"
+        >
+          <span
+            :class="copiedPkgSpec ? 'i-lucide:check text-accent' : 'i-lucide:copy'"
+            class="size-4 sm:size-5"
+            aria-hidden="true"
+          />
+        </button>
+        <a
+          v-if="sourceLink"
+          :href="sourceLink.url"
+          target="_blank"
+          rel="noopener noreferrer"
+          :aria-label="sourceLinkLabel"
+          :title="sourceLinkLabel"
+          :class="headerActionClass"
+        >
+          <span class="i-lucide:external-link rtl-flip size-4 sm:size-5" aria-hidden="true" />
+        </a>
+      </div>
       <!-- Package metrics -->
       <div class="flex gap-2 flex-wrap items-stretch">
-        <PackageLikes :packageName />
+        <PackageLikes v-if="!airgap" :packageName />
 
         <LinkBase
           variant="button-secondary"
@@ -285,7 +364,7 @@ useShortcuts({
           :tabindex="showScrollToTop ? 0 : -1"
         />
         <div class="flex-inline items-center flex-nowrap gap-1 font-mono text-fg-muted">
-          <template v-if="publishTrustStatus?.stagedPublish">
+          <template v-if="!airgap && publishTrustStatus?.stagedPublish">
             <TooltipApp
               :text="$t('badges.staged_publish.title')"
               position="bottom"
@@ -301,7 +380,7 @@ useShortcuts({
               </LinkBase>
             </TooltipApp>
           </template>
-          <template v-if="publishTrustStatus?.provenance">
+          <template v-if="!airgap && publishTrustStatus?.provenance">
             <TooltipApp
               :text="
                 provenanceData && provenanceStatus !== 'pending'

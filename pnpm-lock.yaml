@@ -425,6 +425,9 @@ importers:
       std-env:
         specifier: 4.3.0
         version: 4.3.0
+      tar:
+        specifier: 7.5.24
+        version: 7.5.24
       ufo:
         specifier: 1.6.4
         version: 1.6.4
@@ -540,6 +543,9 @@ importers:
       msw-storybook-addon:
         specifier: catalog:storybook
         version: 3.0.3(msw@3.0.8)(storybook@10.6.9)
+      npm-high-impact:
+        specifier: 1.13.0
+        version: 1.13.0
       rolldown:
         specifier: 1.2.4
         version: 1.2.4
@@ -8710,6 +8716,9 @@ packages:
 
   nostics@1.4.0:
     resolution: {integrity: sha512-WjXHOuNuzY3MPKOoCT2zL1Sa3cS2mOUe4o8F94JvBOH2cGfyNItbQmCb2pNHIxoodd5O+vtmmHq7PoSZVGgCHA==}
+
+  npm-high-impact@1.13.0:
+    resolution: {integrity: sha512-Dngjb2fyZfj4/7aZ+9kGGGK/IWnBhb45nzHX1ECxi26vXixkKzdixCB81XTwQzyAwc4d39VbcTL+rlS+d7VETA==}
 
   npm-run-path@5.3.0:
     resolution: {integrity: sha512-ppwTtiJZq0O/ai0z7yfudtBpWIoxM8yE6nHi1X47eFR2EWORqfbu6CnPlNsjeN683eT0qG6H/Pyf9fCcvjnnnQ==}
@@ -20626,6 +20635,8 @@ snapshots:
   normalize-path@3.0.0: {}
 
   nostics@1.4.0: {}
+
+  npm-high-impact@1.13.0: {}
 
   npm-run-path@5.3.0:
     dependencies:

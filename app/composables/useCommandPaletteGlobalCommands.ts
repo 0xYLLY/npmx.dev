@@ -83,6 +83,8 @@ export function useCommandPaletteGlobalCommands() {
   const { isConnected: isNpmConnected, npmUser, disconnect: disconnectNpm } = useConnector()
   const { user: atprotoUser, logout } = useAtproto()
   const { announce, close, setView } = useCommandPalette()
+  // Air-gapped builds can't sign in or reach public sites
+  const { airgap } = useRuntimeConfig().public
 
   function closeThen(run: () => void | Promise<void>) {
     return async () => {
@@ -713,6 +715,23 @@ export function useCommandPaletteGlobalCommands() {
       )
     }
 
+    if (airgap) {
+      const isRegistryHealth = route.path === '/airgap'
+      return [
+        ...items.filter(item => item.group !== 'connections' && !item.href),
+        {
+          id: 'registry-health',
+          group: 'navigation',
+          label: t('nav.registry_health'),
+          keywords: [t('nav.registry_health')],
+          iconClass: 'i-lucide:activity',
+          active: isRegistryHealth,
+          activeLabel: activeLabel(isRegistryHealth, t('command_palette.here')),
+          to: { path: '/airgap' },
+        },
+      ]
+    }
+
     return items
   })
 
@@ -721,14 +740,18 @@ export function useCommandPaletteGlobalCommands() {
       'languages': {
         commands: [
           ...localeCommands.value,
-          {
-            id: 'language-help-translate',
-            group: 'links',
-            label: t('command_palette.actions.help_translate'),
-            keywords: [t('settings.help_translate'), t('settings.language')],
-            iconClass: 'i-lucide:languages',
-            href: 'https://i18n.npmx.dev/',
-          },
+          ...(airgap
+            ? []
+            : [
+                {
+                  id: 'language-help-translate',
+                  group: 'links' as const,
+                  label: t('command_palette.actions.help_translate'),
+                  keywords: [t('settings.help_translate'), t('settings.language')],
+                  iconClass: 'i-lucide:languages',
+                  href: 'https://i18n.npmx.dev/',
+                },
+              ]),
         ],
         placeholder: t('settings.language'),
         rootSearchCommands: localeCommands.value.map(command =>

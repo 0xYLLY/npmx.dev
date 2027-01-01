@@ -41,12 +41,22 @@ export default defineNuxtConfig({
       orgToken: '',
     },
     oauthJwkOne: process.env.OAUTH_JWK_ONE || undefined,
+    // Private npm registry used by air-gapped builds (see modules/airgap.ts)
+    registryUrl: '',
+    registryWebUrl: '',
+    registryToken: '',
+    airgapInventoryPath: '',
+    airgapAdvisoryPath: '',
+    // Directory where air-gapped builds remember which packages the registry has
+    availabilityDir: '',
     // Upstash Redis for distributed OAuth token refresh locking in production
     upstash: {
       redisRestUrl: process.env.UPSTASH_KV_REST_API_URL || process.env.KV_REST_API_URL || '',
       redisRestToken: process.env.UPSTASH_KV_REST_API_TOKEN || process.env.KV_REST_API_TOKEN || '',
     },
     public: {
+      // Set by air-gapped builds to hide features that need the internet (see modules/airgap.ts)
+      airgap: false,
       // Algolia npm-search index (maintained by Algolia & jsDelivr, used by yarnpkg.com et al.)
       algolia: {
         appId: 'OFCNCOG2CU',
@@ -142,6 +152,7 @@ export default defineNuxtConfig({
         allowQuery: ['host'],
       },
     },
+    '/api/airgap/**': { isr: false, cache: false },
     '/api/repo/**': {
       isr: {
         expiration: 60 * 60 /* one hour */,
@@ -441,7 +452,7 @@ export default defineNuxtConfig({
   },
 
   ogImage: {
-    enabled: !isStorybook,
+    enabled: !isStorybook && process.env.NPMX_AIRGAP !== 'true',
     cacheMaxAgeSeconds: 60 * 60 * 24, // 1 day, download counts change daily
     security: {
       // Signing and strict mode only activate when a secret is present (CI builds without one).

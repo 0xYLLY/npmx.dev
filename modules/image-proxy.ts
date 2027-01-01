@@ -3,6 +3,7 @@ import process from 'node:process'
 import { join } from 'node:path'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { isAirgapBuild } from './airgap'
 
 /**
  * Auto-generates `NUXT_IMAGE_PROXY_SECRET` for local development if it is not
@@ -19,7 +20,7 @@ export default defineNuxtModule({
     const nuxt = useNuxt()
 
     // oxlint-disable-next-line eslint/no-underscore-dangle
-    if (nuxt.options._prepare || process.env.NUXT_IMAGE_PROXY_SECRET) {
+    if (nuxt.options._prepare || isAirgapBuild() || process.env.NUXT_IMAGE_PROXY_SECRET) {
       return
     }
 

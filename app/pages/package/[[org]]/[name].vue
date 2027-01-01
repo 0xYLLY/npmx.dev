@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CACHE_CONTROL_PAGE_DAY, CACHE_CONTROL_PAGE_TAG } from '#shared/utils/constants'
 import { assertValidPackageName, isExactVersion } from '#shared/utils/npm'
-import { getDependencyCount } from '~/utils/npm/dependency-count'
+import { getDependencyCount, getTransitiveDependencyCount } from '~/utils/npm/dependency-count'
 
 const readmeHeader = useTemplateRef('readmeHeader')
 const isReadmeHeaderPinned = shallowRef(false)
@@ -30,6 +30,7 @@ onMounted(() => {
 })
 
 const { packageName, requestedVersion } = usePackageRoute()
+const { airgap } = useRuntimeConfig().public
 
 if (requestedVersion.value) {
   usePageCacheControl(
@@ -40,30 +41,44 @@ if (requestedVersion.value) {
 const { data: resolvedVersion, status: resolvedStatus } = await useResolvedVersion(
   packageName,
   requestedVersion,
+  { lazy: true },
 )
 
-defineOgImage(
-  'Package.takumi',
-  {
-    name: () => packageName.value,
-    version: () => requestedVersion.value,
-    variant: 'download-chart',
-  },
-  { alt: () => `npm package ${packageName.value} download chart and stats` },
+const hasResolvedVersion = computed(
+  () => resolvedStatus.value === 'success' && Boolean(resolvedVersion.value),
 )
+
+if (!airgap) {
+  defineOgImage(
+    'Package.takumi',
+    {
+      name: () => packageName.value,
+      version: () => requestedVersion.value,
+      variant: 'download-chart',
+    },
+    { alt: () => `npm package ${packageName.value} download chart and stats` },
+  )
+}
 
 if (import.meta.server) {
   assertValidPackageName(packageName.value)
 }
 
 // Fetch README for specific version if requested; otherwise, latest
-const { data: readmeData, status: readmeStatus } = useLazyFetch<ReadmeResponse>(
+const {
+  data: readmeData,
+  status: readmeStatus,
+  execute: fetchReadme,
+} = useLazyFetch<ReadmeResponse>(
   () => {
     const base = `/api/registry/readme/${packageName.value}`
     const version = resolvedVersion.value
     return version ? `${base}/v/${version}` : base
   },
   {
+    immediate: hasResolvedVersion.value,
+    enabled: hasResolvedVersion,
+    watch: false,
     default: () => ({
       html: '',
       mdExists: false,
@@ -74,7 +89,7 @@ const { data: readmeData, status: readmeStatus } = useLazyFetch<ReadmeResponse>(
 )
 
 const playgroundLinks = computed(() => [
-  ...readmeData.value.playgroundLinks,
+  ...(readmeData.value?.playgroundLinks ?? []),
   // Libraries with a storybook field in package.json contain a link to their deployed playground
   ...(pkg.value?.storybook?.url
     ? [
@@ -111,11 +126,12 @@ const tocItems = computed(() => readmeData.value?.toc ?? [])
 const { activeId: activeTocId } = useActiveTocItem(tocItems)
 
 // Check if package exists on JSR (only for scoped packages)
-const { data: jsrInfo } = useLazyFetch<JsrPackageInfo>(() => `/api/jsr/${packageName.value}`, {
-  default: () => ({ exists: false }),
-  // Only fetch for scoped packages (JSR requirement)
-  immediate: computed(() => packageName.value.startsWith('@')).value,
-})
+const jsrInfo = airgap
+  ? shallowRef<JsrPackageInfo>({ exists: false })
+  : useLazyFetch<JsrPackageInfo>(() => `/api/jsr/${packageName.value}`, {
+      default: () => ({ exists: false }),
+      immediate: packageName.value.startsWith('@'),
+    }).data
 
 // Fetch total install size (lazy, can be slow for large dependency trees)
 const {
@@ -148,13 +164,18 @@ if (import.meta.client) {
   )
 }
 
-const { data: skillsData } = useLazyFetch<SkillsListResponse>(
+const { data: skillsData, execute: fetchSkills } = useLazyFetch<SkillsListResponse>(
   () => {
     const base = `/skills/${packageName.value}`
     const version = resolvedVersion.value
     return version ? `${base}/v/${version}` : base
   },
-  { default: () => ({ package: '', version: '', skills: [] }) },
+  {
+    immediate: hasResolvedVersion.value,
+    enabled: hasResolvedVersion,
+    watch: false,
+    default: () => ({ package: '', version: '', skills: [] }),
+  },
 )
 
 const { data: packageAnalysis } = usePackageAnalysis(packageName, requestedVersion)
@@ -190,7 +211,28 @@ const {
   data: pkg,
   status,
   error,
-} = usePackage(packageName, () => resolvedVersion.value ?? requestedVersion.value)
+  execute: fetchPackage,
+} = usePackage(packageName, () => resolvedVersion.value ?? requestedVersion.value, {
+  immediate: hasResolvedVersion.value,
+  enabled: hasResolvedVersion,
+})
+
+if (import.meta.client) {
+  let loadedTarget = hasResolvedVersion.value ? `${packageName.value}@${resolvedVersion.value}` : ''
+  watch(
+    [packageName, resolvedVersion, resolvedStatus],
+    ([name, version, nextStatus]) => {
+      if (!version || nextStatus !== 'success') return
+      const target = `${name}@${version}`
+      if (target === loadedTarget && status.value !== 'idle') return
+      loadedTarget = target
+      fetchPackage({ dedupe: 'defer' })
+      fetchReadme()
+      fetchSkills()
+    },
+    { immediate: true },
+  )
+}
 
 const { data: licenseChangeData } = useLicenseChanges(packageName, resolvedVersion)
 
@@ -242,7 +284,7 @@ const commandPalettePackageContext = computed(() => {
     resolvedVersion: resolvedVersion.value ?? packageData['dist-tags']?.latest ?? null,
     latestVersion: packageData['dist-tags']?.latest ?? null,
     versions: commandPaletteVersions.value ?? Object.keys(packageData.versions ?? {}),
-    tarballUrl: packageData.requestedVersion?.dist.tarball ?? null,
+    tarballUrl: packageData.requestedVersion?.dist?.tarball ?? null,
   }
 })
 
@@ -255,6 +297,47 @@ const route = useRoute()
 // Gates template rendering only — data fetches intentionally still run.
 // immediate is set once at mount — skipped requests won't re-fire on navigation, leaving data permanently missing.
 const isVersionsRoute = computed(() => route.name === 'package-versions')
+
+const isPackageLoading = computed(
+  () =>
+    resolvedStatus.value === 'pending' ||
+    (resolvedStatus.value === 'idle' && !resolvedVersion.value) ||
+    status.value === 'pending' ||
+    (hasResolvedVersion.value && status.value === 'idle'),
+)
+
+if (import.meta.client) {
+  const nuxtApp = useNuxtApp()
+  const loadingIndicator = useLoadingIndicator()
+  let droveIndicator = false
+  watch(
+    () => !isVersionsRoute.value && isPackageLoading.value,
+    loading => {
+      if (loading) {
+        droveIndicator = true
+        loadingIndicator.start()
+      } else if (droveIndicator) {
+        droveIndicator = false
+        loadingIndicator.finish({
+          error: resolvedStatus.value === 'error' || status.value === 'error',
+        })
+      }
+    },
+    { immediate: true },
+  )
+  const unhookLoadingEnd = nuxtApp.hook('page:loading:end', () => {
+    if (droveIndicator && !isVersionsRoute.value && isPackageLoading.value) {
+      loadingIndicator.start()
+    }
+  })
+  onBeforeUnmount(() => {
+    unhookLoadingEnd()
+    if (droveIndicator) {
+      droveIndicator = false
+      loadingIndicator.finish()
+    }
+  })
+}
 
 const displayVersion = computed(() => pkg.value?.requestedVersion ?? null)
 
@@ -277,7 +360,7 @@ const {
 } = useLazyFetch<ProvenanceDetails | null>(
   () => {
     const v = displayVersion.value
-    if (!v || !hasProvenance(v)) return ''
+    if (airgap || !v || !hasProvenance(v)) return ''
     return `/api/registry/provenance/${packageName.value}/v/${v.version}`
   },
   {
@@ -286,7 +369,7 @@ const {
     immediate: false,
   },
 )
-if (import.meta.client) {
+if (import.meta.client && !airgap) {
   watch(
     displayVersion,
     v => {
@@ -353,8 +436,7 @@ const downgradeFallbackInstallText = computed(() => {
 
 const sizeTooltip = computed(() => {
   const chunks = [
-    displayVersion.value &&
-      displayVersion.value.dist.unpackedSize &&
+    displayVersion.value?.dist?.unpackedSize &&
       $t('package.stats.size_tooltip.unpacked', {
         size: bytesFormatter.format(displayVersion.value.dist.unpackedSize),
       }),
@@ -389,22 +471,14 @@ const hasDependencies = computed(() => {
 })
 
 // Vulnerability count for the stats banner
-const vulnCount = computed(() => vulnTree.value?.totalCounts.total ?? 0)
+const vulnCount = computed(() => vulnTree.value?.totalCounts?.total ?? 0)
 const hasVulnerabilities = computed(() => vulnCount.value > 0)
 
-// Total transitive dependencies count (from either vuln tree or install size)
-// Subtract 1 to exclude the root package itself
-const totalDepsCount = computed(() => {
-  if (vulnTree.value) {
-    return vulnTree.value.totalPackages ? vulnTree.value.totalPackages - 1 : 0
-  }
-  if (installSize.value) {
-    return installSize.value.dependencyCount
-  }
-  return null
-})
+const totalDepsCount = computed(() =>
+  getTransitiveDependencyCount(vulnTree.value, installSize.value?.dependencyCount),
+)
 
-const { repositoryUrl } = useRepositoryUrl(displayVersion)
+const { repositoryUrl } = useRepositoryUrl(() => (airgap ? null : displayVersion.value))
 
 const { repoRef } = useRepoMeta(repositoryUrl)
 
@@ -421,7 +495,7 @@ function hasProvenance(version: PackumentVersion | null): boolean {
 // Get @types package name if available (non-deprecated)
 const typesPackageName = computed(() => {
   if (!packageAnalysis.value) return null
-  if (packageAnalysis.value.types.kind !== '@types') return null
+  if (packageAnalysis.value.types?.kind !== '@types') return null
   if (packageAnalysis.value.types.deprecated) return null
   return packageAnalysis.value.types.packageName
 })
@@ -507,7 +581,7 @@ const showSkeleton = shallowRef(false)
     </ButtonBase>
   </DevOnly>
   <main v-if="!isVersionsRoute" class="flex-1 pb-8">
-    <PackageSkeleton v-if="showSkeleton || status === 'pending'" />
+    <PackageSkeleton v-if="showSkeleton || isPackageLoading" />
 
     <template v-else-if="pkg">
       <PackageHeader
@@ -534,7 +608,7 @@ const showSkeleton = shallowRef(false)
               </p>
             </div>
 
-            <PackageExternalLinks :pkg :jsrInfo />
+            <PackageExternalLinks v-if="!airgap" :pkg :jsrInfo />
             <PackageMetricsBadges
               v-if="resolvedVersion"
               :package-name="packageName"
@@ -617,7 +691,8 @@ const showSkeleton = shallowRef(false)
                     </ClientOnly>
                   </template>
                 </span>
-                <ButtonGroup v-if="dependencyCount > 0" class="ms-auto">
+                <!-- The graph and tree are external sites, unreachable when air-gapped -->
+                <ButtonGroup v-if="dependencyCount > 0 && !airgap" class="ms-auto">
                   <LinkBase
                     variant="button-secondary"
                     size="sm"
@@ -687,8 +762,8 @@ const showSkeleton = shallowRef(false)
               </dd>
             </div>
 
-            <!-- Vulnerabilities count -->
-            <div class="space-y-1 sm:col-span-2">
+            <!-- Vulnerabilities count (the vulnerability database is unreachable when air-gapped) -->
+            <div v-if="!airgap" class="space-y-1 sm:col-span-2">
               <dt class="text-xs text-fg-subtle uppercase tracking-wider">
                 {{ $t('package.stats.vulns') }}
               </dt>
@@ -796,8 +871,13 @@ const showSkeleton = shallowRef(false)
             <PackageSizeDecrease v-else-if="sizeDiff?.direction === 'decrease'" :diff="sizeDiff" />
             <!-- Vulnerability scan -->
             <ClientOnly>
+              <AirgapPackageHealth
+                v-if="airgap && resolvedVersion"
+                :package-name="pkg.name"
+                :version="resolvedVersion"
+              />
               <PackageVulnerabilityTree
-                v-if="resolvedVersion"
+                v-if="resolvedVersion && !airgap"
                 :package-name="pkg.name"
                 :version="resolvedVersion"
               />
@@ -837,6 +917,7 @@ const showSkeleton = shallowRef(false)
 
             <!-- Download stats -->
             <PackageWeeklyDownloadStats
+              v-if="!airgap"
               :packageName="pkg.name"
               :version="resolvedVersion"
               :createdIso="pkg?.time?.created ?? null"
@@ -844,7 +925,7 @@ const showSkeleton = shallowRef(false)
             />
 
             <!-- Playground links -->
-            <PackagePlaygrounds v-if="playgroundLinks.length" :links="playgroundLinks" />
+            <PackagePlaygrounds v-if="!airgap && playgroundLinks.length" :links="playgroundLinks" />
 
             <PackageCompatibility :engines="displayVersion?.engines" />
 
@@ -943,7 +1024,7 @@ const showSkeleton = shallowRef(false)
           </p>
 
           <section
-            v-if="hasProvenance(displayVersion) && isMounted"
+            v-if="!airgap && hasProvenance(displayVersion) && isMounted"
             id="provenance"
             class="scroll-mt-20"
           >

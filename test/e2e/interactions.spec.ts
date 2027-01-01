@@ -277,6 +277,23 @@ test.describe('Search Pages', () => {
     await expect(headerSearchInput).toBeFocused()
   })
 
+  for (const delay of [0, 40, 80, 150]) {
+    test(`/ (homepage) → typing at ${delay}ms per key keeps every keystroke`, async ({
+      page,
+      goto,
+    }) => {
+      await goto('/', { waitUntil: 'hydration' })
+
+      await page.locator('#home-search').click()
+      await page.keyboard.type('vite-plugin', { delay })
+
+      const headerSearchInput = page.locator('#header-search')
+      await expect(headerSearchInput).toHaveValue('vite-plugin')
+      await expect(page).toHaveURL(/[?&]q=vite-plugin(&|$)/)
+      await expect(headerSearchInput).toHaveValue('vite-plugin')
+    })
+  }
+
   test('/settings → search, keeps focus on search input', async ({ page, goto }) => {
     await goto('/settings', { waitUntil: 'hydration' })
 

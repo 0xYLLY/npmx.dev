@@ -179,15 +179,15 @@ describe('package code page', () => {
 
     const component = await mountPage('/package-code/@types/vscode/v/1.118.0/lib/deep')
 
+    // The endpoint records the request before the response updates the directory listing.
     await vi.waitFor(() => {
-      expect(requestedQueries).toEqual([{ expand: 'lib' }, { dir: 'lib/deep' }])
+      const listing = component.findComponent({ name: 'CodeDirectoryListing' })
+      expect(listing.exists()).toBe(true)
+      expect(listing.props('tree')[0].children[0].children).toEqual([
+        { name: 'inside.d.ts', path: 'lib/deep/inside.d.ts', type: 'file', size: 42 },
+      ])
     })
-
-    const listing = component.findComponent({ name: 'CodeDirectoryListing' })
-    expect(listing.exists()).toBe(true)
-    expect(listing.props('tree')[0].children[0].children).toEqual([
-      { name: 'inside.d.ts', path: 'lib/deep/inside.d.ts', type: 'file', size: 42 },
-    ])
+    expect(requestedQueries).toEqual([{ expand: 'lib' }, { dir: 'lib/deep' }])
   })
 
   it('falls back to the root listing when a deep link expand returns 404', async () => {

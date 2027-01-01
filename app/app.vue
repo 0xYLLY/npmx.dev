@@ -144,6 +144,7 @@ if (!isBlogPostRoute.value) {
 
 <template>
   <div class="min-h-screen flex flex-col bg-bg text-fg">
+    <NuxtLoadingIndicator color="var(--accent)" :throttle="150" />
     <NuxtPwaAssets />
     <LinkBase to="#main-content" external variant="button-primary" class="skip-link">{{
       $t('common.skip_link')

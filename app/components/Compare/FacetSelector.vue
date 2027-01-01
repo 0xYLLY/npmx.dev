@@ -13,33 +13,23 @@ const {
   facetsByCategory,
   categoryOrder,
   getCategoryLabel,
-} = useFacetSelection()
+} = useFacetSelection('facets', { versionComparison: () => props.isVersionComparison ?? false })
 
-// Filter out repository/package-level metrics during version comparisons
-const filteredFacetsByCategory = computed(() => {
-  const result: Record<string, (typeof facetsByCategory.value)[string]> = {}
-  for (const category of categoryOrder) {
-    const facets = facetsByCategory.value[category] ?? []
-    result[category] = facets.filter(facet => {
-      if (props.isVersionComparison && shouldHideFacetInVersionComparison(facet.id)) {
-        return false
-      }
-      return true
-    })
-  }
-  return result
-})
+// Categories whose facets are all hidden (air-gapped or version comparison) are not shown
+const visibleCategories = computed(() =>
+  categoryOrder.filter(category => (facetsByCategory.value[category]?.length ?? 0) > 0),
+)
 
 // Check if all non-comingSoon facets in a category are selected
 function isCategoryAllSelected(category: string): boolean {
-  const facets = filteredFacetsByCategory.value[category] ?? []
+  const facets = facetsByCategory.value[category] ?? []
   const selectableFacets = facets.filter(f => !f.comingSoon)
   return selectableFacets.length > 0 && selectableFacets.every(f => isFacetSelected(f.id))
 }
 
 // Check if no facets in a category are selected
 function isCategoryNoneSelected(category: string): boolean {
-  const facets = filteredFacetsByCategory.value[category] ?? []
+  const facets = facetsByCategory.value[category] ?? []
   const selectableFacets = facets.filter(f => !f.comingSoon)
   return selectableFacets.length > 0 && selectableFacets.every(f => !isFacetSelected(f.id))
 }
@@ -71,7 +61,7 @@ function deselectAllFacet(category: string) {
 <template>
   <div role="status" aria-live="polite" class="sr-only">{{ liveRegionText }}</div>
   <div class="space-y-3">
-    <div v-for="category in categoryOrder" :key="category">
+    <div v-for="category in visibleCategories" :key="category">
       <div class="flex items-center gap-2 mb-2">
         <span
           :id="`facet-category-label-${category}`"
@@ -122,7 +112,7 @@ function deselectAllFacet(category: string) {
         data-facet-category-facets
       >
         <ButtonBase
-          v-for="facet in filteredFacetsByCategory[category]"
+          v-for="facet in facetsByCategory[category]"
           :key="facet.id"
           size="sm"
           role="checkbox"

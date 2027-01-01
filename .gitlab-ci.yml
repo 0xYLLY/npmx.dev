@@ -1,0 +1,109 @@
+# Checks and air-gapped image builds for this fork.
+#
+# Merge requests run lint, unit tests, and the type check; the image build is
+# available as a manual job. Every image build saves the image as a downloadable
+# job artifact, npmx-airgap-<short sha>.tar.gz, for transfer into the air gap:
+#   docker load -i npmx-airgap-<short sha>.tar.gz   # loads npmx-airgap:<short sha>
+#
+# Merges to main and tags also push the image to this project's container registry:
+#   main  -> $CI_REGISTRY_IMAGE:<short sha> and :latest
+#   tag   -> $CI_REGISTRY_IMAGE:<tag>
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # Avoid a duplicate branch pipeline while a merge request is open.
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+  auto_cancel:
+    on_new_commit: interruptible
+
+stages:
+  - check
+  - image
+
+default:
+  interruptible: true
+
+.node:
+  image: node:26-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255
+  variables:
+    PNPM_STORE_DIR: $CI_PROJECT_DIR/.pnpm-store
+  cache:
+    key:
+      files: [pnpm-lock.yaml]
+    paths: [.pnpm-store]
+    policy: pull-push
+  before_script:
+    - npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.23.0
+    - pnpm config set store-dir "$PNPM_STORE_DIR"
+
+lint:
+  extends: .node
+  stage: check
+  script:
+    # Root package only, without install scripts.
+    - pnpm install --frozen-lockfile --filter . --ignore-scripts
+    - pnpm exec vp run lint
+
+unit:
+  extends: .node
+  stage: check
+  script:
+    - pnpm install --frozen-lockfile
+    - pnpm exec vp test --project unit --reporter=default --reporter=junit --outputFile=test-report.junit.xml
+  artifacts:
+    when: always
+    reports:
+      junit: test-report.junit.xml
+
+types:
+  extends: .node
+  stage: check
+  script:
+    - pnpm install --frozen-lockfile
+    - pnpm run test:types
+
+docker-image:
+  stage: image
+  image: docker:28@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
+  services:
+    - name: docker:28-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac
+      alias: docker
+  variables:
+    DOCKER_TLS_CERTDIR: /certs
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+      allow_failure: true
+      variables:
+        PUSH: 'false'
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        PUSH: 'true'
+        TAGS: $CI_COMMIT_SHORT_SHA latest
+    - if: $CI_COMMIT_TAG
+      variables:
+        PUSH: 'true'
+        TAGS: $CI_COMMIT_TAG
+  script:
+    # Connected runner only. For disconnected compilation use the staged images in deploy/airgap/README.md.
+    - docker build --tag "npmx-airgap:$CI_COMMIT_SHORT_SHA" --tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" .
+    - sh deploy/airgap/export.sh "$CI_COMMIT_SHORT_SHA" "$CI_COMMIT_SHA"
+    - |
+      if [ "$PUSH" = "true" ]; then
+        echo "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+        for tag in $TAGS; do
+          docker tag "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" "$CI_REGISTRY_IMAGE:$tag"
+          docker push "$CI_REGISTRY_IMAGE:$tag"
+        done
+      fi
+  artifacts:
+    name: npmx-airgap-$CI_COMMIT_SHORT_SHA
+    paths:
+      - npmx-airgap-$CI_COMMIT_SHORT_SHA.tar.gz
+      - manifest.json
+      - SHA256SUMS
+    expire_in: 2 weeks

@@ -36,6 +36,15 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
  * Resolves: https://github.com/npmx-dev/npmx.dev/issues/1138
  */
 export default defineEventHandler(async event => {
+  const {
+    public: { airgap },
+    imageProxySecret,
+  } = useRuntimeConfig(event)
+  // DNS resolution happens before fetch and must also stay offline.
+  if (airgap) {
+    throw createError({ statusCode: 404, message: 'Image proxy unavailable in air-gapped mode' })
+  }
+
   const query = getQuery(event)
   const rawUrl = query.url
   const url = (Array.isArray(rawUrl) ? rawUrl[0] : rawUrl) as string | undefined
@@ -56,7 +65,6 @@ export default defineEventHandler(async event => {
   }
 
   // Verify HMAC signature to ensure this URL was generated server-side
-  const { imageProxySecret } = useRuntimeConfig()
   if (!imageProxySecret || !verifyImageUrl(url, sig, imageProxySecret)) {
     throw createError({
       statusCode: 403,

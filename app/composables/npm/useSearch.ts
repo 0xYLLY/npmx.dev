@@ -1,3 +1,5 @@
+import type { SearchResponse } from './useNpmSearch'
+
 function emptySearchPayload() {
   return {
     searchResponse: emptySearchResponse(),
@@ -25,6 +27,7 @@ export function useSearch(
   options: MaybeRefOrGetter<SearchOptions> = {},
   config: UseSearchConfig = {},
 ) {
+  const { airgap } = useRuntimeConfig().public
   const { search: searchAlgolia, searchWithSuggestions: algoliaMultiSearch } = useAlgoliaSearch()
   const {
     search: searchNpm,
@@ -32,14 +35,16 @@ export function useSearch(
     checkUserExists: checkUserNpm,
   } = useNpmSearch()
 
-  const cache = shallowRef<{
-    query: string
-    provider: SearchProvider
-    objects: NpmSearchResult[]
-    total: number
-  } | null>(null)
+  const cache = shallowRef<
+    | (Pick<SearchResponse, 'objects' | 'total' | 'catalog'> & {
+        query: string
+        provider: SearchProvider
+      })
+    | null
+  >(null)
 
   const isLoadingMore = shallowRef(false)
+  const loadMoreFailed = shallowRef(false)
   const isRateLimited = shallowRef(false)
 
   const suggestions = shallowRef<SearchSuggestion[]>([])
@@ -141,6 +146,7 @@ export function useSearch(
     async (_nuxtApp, { signal }) => {
       const q = toValue(query)
       const provider = toValue(searchProvider)
+      loadMoreFailed.value = false
 
       if (!q.trim()) {
         isRateLimited.value = false
@@ -196,6 +202,7 @@ export function useSearch(
           provider,
           objects: response.objects,
           total: response.total,
+          catalog: response.catalog,
         }
 
         isRateLimited.value = false
@@ -205,6 +212,7 @@ export function useSearch(
           packageAvailability: null,
         }
       } catch (error: unknown) {
+        if (airgap) throw error
         const errorMessage = (error as { message?: string })?.message || String(error)
         const isRateLimitError =
           errorMessage.includes('Failed to fetch') || errorMessage.includes('429')
@@ -220,6 +228,7 @@ export function useSearch(
   )
 
   async function fetchMore(targetSize: number): Promise<void> {
+    if (airgap && isLoadingMore.value) return
     const q = toValue(query).trim()
     const provider = toValue(searchProvider)
 
@@ -240,30 +249,38 @@ export function useSearch(
 
     // Seed cache from asyncData for Algolia (which skips cache on initial fetch)
     if (!cache.value && asyncData.data.value) {
-      const { searchResponse } = asyncData.data.value
+      const searchResponse: SearchResponse = asyncData.data.value.searchResponse
       cache.value = {
         query: q,
         provider,
         objects: [...searchResponse.objects],
         total: searchResponse.total,
+        catalog: searchResponse.catalog,
       }
     }
 
     const currentCount = cache.value?.objects.length ?? 0
     const total = cache.value?.total ?? Infinity
 
-    if (currentCount >= targetSize || currentCount >= total) {
+    const continuation = cache.value?.catalog?.continuation
+    if (currentCount >= targetSize || (!continuation && currentCount >= total)) {
       return
     }
 
     isLoadingMore.value = true
+    loadMoreFailed.value = false
 
     try {
       const from = currentCount
-      const size = Math.min(targetSize - currentCount, total - currentCount)
+      const size = continuation
+        ? targetSize - currentCount
+        : Math.min(targetSize - currentCount, total - currentCount)
 
-      const doSearch = provider === 'algolia' ? searchAlgolia : searchNpm
-      const response = await doSearch(q, { size, from })
+      const response: SearchResponse =
+        provider === 'algolia'
+          ? await searchAlgolia(q, { size, from })
+          : await searchNpm(q, { size, from, continuation })
+      if (q !== toValue(query).trim() || provider !== toValue(searchProvider)) return
 
       const beforeCount = cache.value?.objects.length ?? 0
 
@@ -275,6 +292,7 @@ export function useSearch(
           provider,
           objects: [...cache.value.objects, ...newObjects],
           total: response.total,
+          catalog: response.catalog,
         }
       } else {
         cache.value = {
@@ -282,12 +300,13 @@ export function useSearch(
           provider,
           objects: response.objects,
           total: response.total,
+          catalog: response.catalog,
         }
       }
 
       // Bail if the provider gave us no new unique items
       // Without something like this the recursion below never terminates.
-      if ((cache.value?.objects.length ?? 0) === beforeCount) {
+      if (response.catalog?.continuation || (cache.value?.objects.length ?? 0) === beforeCount) {
         return
       }
 
@@ -298,6 +317,9 @@ export function useSearch(
       ) {
         await fetchMore(targetSize)
       }
+    } catch (error) {
+      if (!airgap) throw error
+      if (q === toValue(query).trim()) loadMoreFailed.value = true
     } finally {
       isLoadingMore.value = false
     }
@@ -326,12 +348,13 @@ export function useSearch(
     },
   )
 
-  const data = computed<NpmSearchResponse | null>(() => {
+  const data = computed<SearchResponse | null>(() => {
     if (cache.value) {
       return {
         isStale: false,
         objects: cache.value.objects,
         total: cache.value.total,
+        catalog: cache.value.catalog,
         time: new Date().toISOString(),
       }
     }
@@ -339,6 +362,8 @@ export function useSearch(
   })
 
   const hasMore = computed(() => {
+    if (data.value?.catalog)
+      return !!data.value.catalog.continuation || data.value.objects.length < data.value.total
     if (!cache.value) return true
     return cache.value.objects.length < cache.value.total
   })
@@ -440,7 +465,7 @@ export function useSearch(
     () => `npm-suggestions:${toValue(searchProvider)}:${toValue(query)}`,
     async () => {
       const q = toValue(query).trim()
-      if (toValue(searchProvider) === 'algolia' || !q)
+      if (airgap || toValue(searchProvider) === 'algolia' || !q)
         return { suggestions: [], packageAvailability: null }
       const { intent, name } = parseSuggestionIntent(q)
       if (!intent || !name) return { suggestions: [], packageAvailability: null }
@@ -482,10 +507,13 @@ export function useSearch(
     ...asyncData,
     data,
     isLoadingMore,
+    loadMoreFailed,
     hasMore,
     fetchMore,
     isRateLimited: readonly(isRateLimited),
-    suggestions: readonly(suggestions),
+    suggestions: airgap
+      ? computed(() => (config.suggestions ? (data.value?.catalog?.suggestions ?? []) : []))
+      : readonly(suggestions),
     suggestionsLoading: readonly(suggestionsLoading),
     packageAvailability: readonly(packageAvailability),
   }

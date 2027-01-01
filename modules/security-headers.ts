@@ -3,6 +3,7 @@ import { defineNuxtModule, useNuxt } from 'nuxt/kit'
 import { BLUESKY_API } from '#shared/utils/constants'
 import { ALL_KNOWN_GIT_API_ORIGINS } from '#shared/utils/git-providers'
 import { TRUSTED_IMAGE_DOMAINS } from '#server/utils/image-proxy'
+import { isAirgapBuild } from './airgap'
 
 /**
  * Adds Content-Security-Policy and other security headers to all pages.
@@ -40,35 +41,44 @@ export default defineNuxtModule({
       'https://video.cdn.bsky.app',
       'https://media1.tenor.com',
     ]
+    // Air-gapped builds reach external services only through npmx's own server.
+    const isAirgap = isAirgapBuild()
+
     const imgSrc = [
       "'self'",
       'data:',
-      ...TRUSTED_IMAGE_DOMAINS.map(domain => `https://${domain}`),
-      ...cspOnlyImgOrigins,
+      ...(isAirgap
+        ? []
+        : [...TRUSTED_IMAGE_DOMAINS.map(domain => `https://${domain}`), ...cspOnlyImgOrigins]),
     ].join(' ')
 
     const connectSrc = [
       "'self'",
-      'https://*.algolia.net',
-      'https://registry.npmjs.org',
-      'https://api.npmjs.org',
-      'https://npm.antfu.dev',
-      'https://video.bsky.app',
-      'https://video.cdn.bsky.app',
-      BLUESKY_API,
-      ...ALL_KNOWN_GIT_API_ORIGINS,
-      // Local CLI connector (npmx CLI communicates via localhost)
-      'http://127.0.0.1:*',
+      ...(isAirgap
+        ? []
+        : [
+            'https://*.algolia.net',
+            'https://registry.npmjs.org',
+            'https://api.npmjs.org',
+            'https://npm.antfu.dev',
+            'https://video.bsky.app',
+            'https://video.cdn.bsky.app',
+            BLUESKY_API,
+            ...ALL_KNOWN_GIT_API_ORIGINS,
+            // Local CLI connector (npmx CLI communicates via localhost)
+            'http://127.0.0.1:*',
+          ]),
       // Devtools runtime (Vue Devtools, Nuxt Devtools, etc) — only in dev mode with devtools enabled
       ...(isDevtoolsRuntime ? ['ws://localhost:*'] : []),
     ].join(' ')
 
-    const frameSrc = [
-      'https://bsky.app',
-      'https://pdsmoover.com',
-      'https://www.youtube-nocookie.com/',
-      ...(isDevtoolsRuntime ? ["'self'"] : []),
-    ].join(' ')
+    const frameSrc =
+      [
+        ...(isAirgap
+          ? []
+          : ['https://bsky.app', 'https://pdsmoover.com', 'https://www.youtube-nocookie.com/']),
+        ...(isDevtoolsRuntime ? ["'self'"] : []),
+      ].join(' ') || "'none'"
 
     const securityHeaders = {
       'X-Content-Type-Options': 'nosniff',

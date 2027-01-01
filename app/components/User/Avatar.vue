@@ -31,9 +31,14 @@ const textClass = computed(() => {
   }
 })
 
+// Gravatar is unreachable when air-gapped, so avatars show initials there
+const { airgap } = useRuntimeConfig().public
+
 const { data: gravatarUrl } = useLazyFetch(
   () => `/api/gravatar/${encodeURIComponent(props.username)}`,
   {
+    immediate: !airgap,
+    watch: airgap ? false : undefined,
     transform: res => (res.hash ? `/_avatar/${res.hash}?s=128&d=404` : null),
     getCachedData(key, nuxtApp) {
       return nuxtApp.static.data[key] ?? nuxtApp.payload.data[key]

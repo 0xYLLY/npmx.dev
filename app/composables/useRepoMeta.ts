@@ -4,6 +4,8 @@ import { getRepoMeta, type RepoMeta } from '#shared/utils/repository-meta'
 export function useRepoMeta(repositoryUrl: MaybeRefOrGetter<string | null | undefined>) {
   // Get cachedFetch in setup context (outside async handler)
   const cachedFetch = useCachedFetch()
+  // Forge APIs (GitHub and others) are unreachable when air-gapped
+  const { airgap } = useRuntimeConfig().public
 
   const repoRef = computed(() => {
     const url = toValue(repositoryUrl)
@@ -18,7 +20,7 @@ export function useRepoMeta(repositoryUrl: MaybeRefOrGetter<string | null | unde
         : 'repo-meta:none',
     async (_nuxtApp, { signal }) => {
       const ref = repoRef.value
-      if (!ref) return null
+      if (airgap || !ref) return null
 
       return await getRepoMeta(cachedFetch, ref, { signal })
     },

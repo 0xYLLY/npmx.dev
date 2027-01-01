@@ -7,6 +7,8 @@ const { footer = false, buildInfo: buildInfoProp } = defineProps<{
 const appConfig = useAppConfig()
 const buildInfo = computed(() => buildInfoProp || appConfig.buildInfo)
 const buildTime = computed(() => new Date(buildInfo.value.time))
+// GitHub is unreachable when air-gapped, so the version and commit are shown without links
+const { airgap } = useRuntimeConfig().public
 </script>
 
 <template>
@@ -19,17 +21,21 @@ const buildTime = computed(() => new Date(buildInfo.value.time))
       <DateTime :datetime="buildTime" year="numeric" month="short" day="numeric" />
     </i18n-t>
     <span>&middot;</span>
-    <LinkBase
-      v-if="buildInfo.env === 'release'"
-      :to="`https://github.com/npmx-dev/npmx.dev/releases/tag/v${buildInfo.version}`"
-    >
-      v{{ buildInfo.version }}
-    </LinkBase>
+    <template v-if="buildInfo.env === 'release'">
+      <span v-if="airgap">v{{ buildInfo.version }}</span>
+      <LinkBase
+        v-else
+        :to="`https://github.com/npmx-dev/npmx.dev/releases/tag/v${buildInfo.version}`"
+      >
+        v{{ buildInfo.version }}
+      </LinkBase>
+    </template>
     <span v-else class="tracking-wider">{{ buildInfo.env }}</span>
 
     <template v-if="buildInfo.commit && buildInfo.branch !== 'release'">
       <span>&middot;</span>
-      <LinkBase :to="`https://github.com/npmx-dev/npmx.dev/commit/${buildInfo.commit}`">
+      <span v-if="airgap">{{ buildInfo.shortCommit }}</span>
+      <LinkBase v-else :to="`https://github.com/npmx-dev/npmx.dev/commit/${buildInfo.commit}`">
         {{ buildInfo.shortCommit }}
       </LinkBase>
     </template>

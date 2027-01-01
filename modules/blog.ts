@@ -19,6 +19,7 @@ import { glob, mkdir, writeFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
 import { imageMeta } from 'image-meta'
 import crypto from 'node:crypto'
+import { isAirgapBuild } from './airgap'
 
 /**
  * Fetches Bluesky avatars for a set of authors at build time.
@@ -178,7 +179,7 @@ export default defineNuxtModule({
     const publicDir = resolver.resolve('../public')
     const blogImagesDir = resolver.resolve('../public/blog/avatar')
     // oxlint-disable-next-line eslint/no-underscore-dangle
-    const resolveAvatars = !nuxt.options._prepare
+    const resolveAvatars = !nuxt.options._prepare && !isAirgapBuild()
 
     nuxt.options.extensions.push('.md')
     nuxt.options.vite.vue = defu(nuxt.options.vite.vue, {

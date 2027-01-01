@@ -15,8 +15,14 @@ export const TARGET_PLATFORM = {
   libc: 'glibc',
 }
 
+// Only a confirmed miss can be skipped without caching a registry failure as a smaller install.
+function propagateRegistryFailure(error: unknown) {
+  const status = (error as { statusCode?: number } | null)?.statusCode
+  if (status !== 404 && useRuntimeConfig().public.airgap) throw error
+}
+
 /**
- * Fetch abbreviated packument metadata for tree traversal (returns null on error).
+ * Fetch abbreviated packument metadata for tree traversal (returns null for skipped packages).
  * Only install-relevant fields are needed here, so this uses the much smaller abbreviated
  * document rather than the full packument.
  */
@@ -24,6 +30,7 @@ async function fetchPackument(name: string): Promise<AbbreviatedPackument | null
   try {
     return await fetchNpmPackageAbbreviated(name)
   } catch (error) {
+    propagateRegistryFailure(error)
     if (import.meta.dev) {
       // oxlint-disable-next-line no-console -- log npm registry failures for debugging
       console.warn(`[dep-resolver] Failed to fetch packument for ${name}:`, error)
@@ -255,14 +262,6 @@ type DependencyRequest = {
 }
 
 function requestKey(name: string, range: string): string {
-  // Match the alias-range extraction used by resolveVersion.
-  if (range.startsWith('npm:')) {
-    const atIndex = range.lastIndexOf('@')
-    if (atIndex > 4) {
-      range = range.slice(atIndex + 1)
-    }
-  }
-
   return JSON.stringify([name, range])
 }
 
@@ -318,10 +317,13 @@ export async function resolveDependencyTree(
         const versions = Object.keys(packument.versions).filter(
           version => !snapshot || snapshot.has(version) || version === range,
         )
-        const version = resolveVersion(range, versions, {
-          before: options.before,
-          versionsTimes: versionsMeta?.time,
-        })
+        const tag = options.before === undefined ? packument['dist-tags']?.[range] : undefined
+        const version =
+          tag ??
+          resolveVersion(range, versions, {
+            before: options.before,
+            versionsTimes: versionsMeta?.time,
+          })
         if (!version) return
 
         let versionData = packument.versions[version]
@@ -338,7 +340,8 @@ export async function resolveDependencyTree(
           try {
             const libc = await fetchNpmPackageVersionLibc(name, version)
             if (libc) versionData = { ...versionData, libc }
-          } catch {
+          } catch (error) {
+            propagateRegistryFailure(error)
             // libc lookup failed: skip optional deps, keep required ones.
             if (optional) return
           }
@@ -368,44 +371,30 @@ export async function resolveDependencyTree(
           resolved.set(key, pkg)
         }
 
-        // Collect dependencies for next level.
-        // An npm alias ("npm:pkg@range") is resolved against the aliased package, not the dependency key.
-        if (versionData.dependencies) {
-          for (const [depKey, depRange] of Object.entries(versionData.dependencies)) {
-            const depName = parseDependencyVersion(depRange).name ?? depKey
+        // Aliases and ordinary requests for the same target and range share a queue entry.
+        function enqueue(deps: Record<string, string> | undefined, isOptional: boolean) {
+          for (const [depKey, spec] of Object.entries(deps ?? {})) {
+            const parsed = parseDependencyVersion(spec)
+            const depName = parsed.name ?? depKey
+            const depRange = parsed.name ? parsed.range || 'latest' : spec
             const reqKey = requestKey(depName, depRange)
+            if (seen.has(reqKey)) continue
+
             const queued = nextLevel.get(reqKey)
-
             if (queued) {
-              // A required request upgrades a queued optional request.
-              queued.optional = false
-            } else if (!seen.has(reqKey)) {
+              if (!isOptional) queued.optional = false
+            } else {
               nextLevel.set(reqKey, {
                 name: depName,
                 range: depRange,
-                optional: false,
+                optional: isOptional,
                 path: currentPath,
               })
             }
           }
         }
-
-        // Collect optional dependencies
-        if (versionData.optionalDependencies) {
-          for (const [depKey, depRange] of Object.entries(versionData.optionalDependencies)) {
-            const depName = parseDependencyVersion(depRange).name ?? depKey
-            const reqKey = requestKey(depName, depRange)
-
-            if (!seen.has(reqKey) && !nextLevel.has(reqKey)) {
-              nextLevel.set(reqKey, {
-                name: depName,
-                range: depRange,
-                optional: true,
-                path: currentPath,
-              })
-            }
-          }
-        }
+        enqueue(versionData.dependencies, false)
+        enqueue(versionData.optionalDependencies, true)
       },
       PACKUMENT_FETCH_CONCURRENCY,
     )

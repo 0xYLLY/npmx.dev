@@ -10,6 +10,7 @@ export const fetchNpmPackage = defineCachedFunction(
     maxAge: CACHE_MAX_AGE_FIVE_MINUTES,
     swr: true,
     name: 'npm-package',
+    shouldBypassCache: () => useRuntimeConfig().public.airgap,
     getKey: (name: string) => name,
   },
 )
@@ -34,6 +35,7 @@ export const fetchNpmPackageAbbreviated = defineCachedFunction(
     maxAge: CACHE_MAX_AGE_FIVE_MINUTES,
     swr: true,
     name: 'npm-package-abbreviated',
+    shouldBypassCache: () => useRuntimeConfig().public.airgap,
     getKey: (name: string) => name,
   },
 )

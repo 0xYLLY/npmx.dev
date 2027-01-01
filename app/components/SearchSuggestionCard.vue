@@ -1,5 +1,6 @@
 <script setup lang="ts">
-defineProps<{
+const { airgap } = useRuntimeConfig().public
+const props = defineProps<{
   /** Type of suggestion: 'user' or 'org' */
   type: 'user' | 'org'
   /** The name (username or org name) */
@@ -9,16 +10,23 @@ defineProps<{
   /** Index for keyboard navigation */
   index?: number
 }>()
+
+const target = computed(() => {
+  const name = props.name.toLowerCase()
+  if (airgap) {
+    const filter = props.type === 'org' ? 'scope' : 'maintainer'
+    return { name: 'search' as const, query: { q: filter + ':' + name } }
+  }
+  return props.type === 'user'
+    ? { name: '~username' as const, params: { username: name } }
+    : { name: 'org' as const, params: { org: name } }
+})
 </script>
 
 <template>
   <BaseCard :isExactMatch="isExactMatch">
     <NuxtLink
-      :to="
-        type === 'user'
-          ? { name: '~username', params: { username: name.toLowerCase() } }
-          : { name: 'org', params: { org: name.toLowerCase() } }
-      "
+      :to="target"
       :data-suggestion-index="index"
       class="flex items-center gap-4 focus-visible:outline-none after:content-[''] after:absolute after:inset-0"
     >

@@ -29,15 +29,17 @@ export function transformPackument(
   pkg: Packument,
   requestedVersion?: string | null,
 ): SlimPackument {
+  const time = pkg.time ?? {}
+
   // Get versions pointed to by dist-tags
   const distTagVersions = new Set(Object.values(pkg['dist-tags'] ?? {}))
 
   // Get 5 most recent versions by publish time
   const recentVersions = Object.keys(pkg.versions)
-    .filter(v => pkg.time[v])
+    .filter(v => time[v])
     .sort((a, b) => {
-      const timeA = pkg.time[a]
-      const timeB = pkg.time[b]
+      const timeA = time[a]
+      const timeB = time[b]
       if (!timeA || !timeB) return 0
       return Date.parse(timeB) - Date.parse(timeA)
     })
@@ -54,7 +56,7 @@ export function transformPackument(
   // Computed from the full version history so only the small result is serialized.
   const securityVersionEntries = Object.entries(pkg.versions).map(([version, metadata]) => ({
     version,
-    time: pkg.time[version],
+    time: time[version],
     trustStatus: getTrustStatus(metadata),
     deprecated: metadata.deprecated,
   }))
@@ -95,10 +97,10 @@ export function transformPackument(
 
   // Build filtered time object (only for included versions + metadata)
   const filteredTime: Record<string, string> = {}
-  if (pkg.time.modified) filteredTime.modified = pkg.time.modified
-  if (pkg.time.created) filteredTime.created = pkg.time.created
+  if (time.modified) filteredTime.modified = time.modified
+  if (time.created) filteredTime.created = time.created
   for (const v of includedVersions) {
-    if (pkg.time[v]) filteredTime[v] = pkg.time[v]
+    if (time[v]) filteredTime[v] = time[v]
   }
 
   // Normalize license field
@@ -108,8 +110,11 @@ export function transformPackument(
   const requestedPkgVersion = requestedVersion ? pkg.versions[requestedVersion] : null
   const rawStorybook = requestedPkgVersion?.storybook
   const storybook =
-    rawStorybook && typeof rawStorybook === 'object' && 'url' in rawStorybook
-      ? ({ url: rawStorybook.url } as { url: string })
+    rawStorybook &&
+    typeof rawStorybook === 'object' &&
+    'url' in rawStorybook &&
+    typeof rawStorybook.url === 'string'
+      ? { url: rawStorybook.url }
       : undefined
 
   return {
@@ -119,9 +124,9 @@ export function transformPackument(
     '_rev': pkg._rev,
     'name': pkg.name,
     'description': pkg.description,
-    'dist-tags': pkg['dist-tags'],
+    'dist-tags': pkg['dist-tags'] ?? {},
     'time': filteredTime,
-    'maintainers': pkg.maintainers,
+    'maintainers': Array.isArray(pkg.maintainers) ? pkg.maintainers : undefined,
     'author': pkg.author,
     'license': license,
     'homepage': pkg.homepage,

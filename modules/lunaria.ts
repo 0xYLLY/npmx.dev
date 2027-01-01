@@ -3,6 +3,7 @@ import { execSync } from 'node:child_process'
 import { join } from 'node:path'
 import { existsSync, mkdirSync } from 'node:fs'
 import { isCI, isTest } from 'std-env'
+import { isAirgapBuild } from './airgap'
 
 export default defineNuxtModule({
   meta: {
@@ -20,8 +21,15 @@ export default defineNuxtModule({
       maxAge: 60 * 60 * 24, // 1 day
     })
 
-    // oxlint-disable-next-line eslint/no-underscore-dangle
-    if (nuxt.options.dev || nuxt.options._prepare || nuxt.options.test || isTest) {
+    // Air-gapped images are built without the git history that Lunaria reads.
+    if (
+      nuxt.options.dev ||
+      // oxlint-disable-next-line eslint/no-underscore-dangle
+      nuxt.options._prepare ||
+      nuxt.options.test ||
+      isTest ||
+      isAirgapBuild()
+    ) {
       return
     }
 

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { hasPendingHomeSearchFocusHandoff } from '~/utils/search-focus-handoff'
+
 withDefaults(
   defineProps<{
     inputClass?: string
@@ -38,12 +40,23 @@ function handleBlur() {
   isSearchFocused.value = false
   emit('blur')
 }
-function focus() {
-  inputRef.value?.focus()
+function focus(options?: { caretToEnd?: boolean }) {
+  inputRef.value?.focus(options)
 }
 function blur() {
   inputRef.value?.blur()
 }
+
+watch(
+  inputRef,
+  input => {
+    if (input && route.name === 'search' && hasPendingHomeSearchFocusHandoff()) {
+      input.focus({ caretToEnd: true })
+    }
+  },
+  { flush: 'sync' },
+)
+
 defineExpose({ focus, blur })
 </script>
 <template>

@@ -129,3 +129,20 @@ export function buildCompareScatterChartDataset(
     return acc
   }, [])
 }
+
+/** Preferred scatter axes, tried in order when the current choice is not available. */
+export const SCATTER_X_AXIS_FACETS: readonly ComparisonFacet[] = ['downloads', 'dependencies']
+export const SCATTER_Y_AXIS_FACETS: readonly ComparisonFacet[] = ['installSize', 'packageSize']
+
+/**
+ * Picks the facet for a scatter axis: the current choice while it is available,
+ * otherwise the first available preferred facet, otherwise the first available one.
+ */
+export function resolveScatterAxisFacet(
+  current: ComparisonFacet | undefined,
+  available: readonly ComparisonFacet[],
+  preferred: readonly ComparisonFacet[],
+): ComparisonFacet | undefined {
+  if (current && available.includes(current)) return current
+  return preferred.find(facet => available.includes(facet)) ?? available[0]
+}

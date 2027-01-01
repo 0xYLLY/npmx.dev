@@ -10,6 +10,7 @@ import { CACHE_MAX_AGE_ONE_HOUR } from '#shared/utils/constants'
  */
 export default defineCachedEventHandler(
   async event => {
+    if (useRuntimeConfig(event).public.airgap) setResponseHeader(event, 'cache-control', 'no-store')
     const pkgParamSegments = getRouterParam(event, 'pkg')?.split('/') ?? []
     const { rawPackageName, rawVersion } = parsePackageParams(pkgParamSegments)
 
@@ -43,6 +44,7 @@ export default defineCachedEventHandler(
   {
     maxAge: CACHE_MAX_AGE_ONE_HOUR,
     swr: true,
+    shouldBypassCache: event => useRuntimeConfig(event).public.airgap,
     getKey: event => {
       const pkg = getRouterParam(event, 'pkg') ?? ''
       return `vulnerabilities:v1:${pkg.replace(/\/+$/, '').trim()}`

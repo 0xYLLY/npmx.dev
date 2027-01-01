@@ -131,18 +131,19 @@ const initialLoadError = ref(false)
 const { data: initialTimeline, status: initialStatus } = await useAsyncData(
   `timeline:${packageName.value}:${version.value}:${sort.value}:${stableOnly.value}`,
   () => fetchTimeline({ around: version.value }),
+  { lazy: true },
 )
 
 watch(
-  initialTimeline,
-  data => {
+  [initialTimeline, initialStatus],
+  ([data, nextStatus]) => {
     initialLoadError.value = false
     if (data) {
       listEpoch++
       timelineEntries.value = data.versions
       timelineOffset.value = data.offset
       totalVersions.value = data.total
-    } else {
+    } else if (nextStatus === 'error') {
       initialLoadError.value = true
     }
   },
@@ -176,6 +177,7 @@ async function loadMore(direction: 'newer' | 'older') {
       timelineEntries.value = [...prepended, ...timelineEntries.value]
       timelineOffset.value = offset
       await nextTick()
+      if (epoch !== listEpoch) return
       window.scrollTo({ top: previousScrollY })
     } else {
       timelineEntries.value = [...timelineEntries.value, ...data.versions]
@@ -274,6 +276,8 @@ if (import.meta.client) {
     [packageName, version, sort, stableOnly],
     async ([pkgName, ver, sortOrder, stable], [previousPkg, , previousSort, previousStable]) => {
       if (
+        !reanchoring.value &&
+        !initialLoadError.value &&
         pkgName === previousPkg &&
         sortOrder === previousSort &&
         stable === previousStable &&
@@ -290,6 +294,7 @@ if (import.meta.client) {
       const request = ++anchorRequest
       reanchoring.value = true
       const isStale = () =>
+        request !== anchorRequest ||
         pkgName !== packageName.value ||
         ver !== version.value ||
         sortOrder !== sort.value ||
@@ -300,6 +305,7 @@ if (import.meta.client) {
         // A load-more started while this request was pending computed its offset from
         // the old window, so discard it before committing the new one.
         listEpoch++
+        initialLoadError.value = false
         timelineEntries.value = data.versions
         timelineOffset.value = data.offset
         totalVersions.value = data.total
@@ -535,7 +541,7 @@ useSeoMeta({
         <button
           type="button"
           class="text-sm text-accent hover:text-accent/80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          :disabled="loadingNewer"
+          :disabled="loadingNewer || reanchoring"
           @click="loadMore('newer')"
         >
           {{ $t('package.timeline.load_newer') }}
@@ -630,7 +636,7 @@ useSeoMeta({
         <button
           type="button"
           class="text-sm text-accent hover:text-accent/80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          :disabled="loadingOlder"
+          :disabled="loadingOlder || reanchoring"
           @click="loadMore('older')"
         >
           {{ $t('package.timeline.load_more') }}
@@ -649,7 +655,9 @@ useSeoMeta({
 
       <!-- Loading state -->
       <div
-        v-else-if="!timelineEntries.length && initialStatus === 'pending'"
+        v-else-if="
+          !timelineEntries.length && (initialStatus === 'pending' || initialStatus === 'idle')
+        "
         class="py-20 text-center"
       >
         <span class="i-svg-spinners:ring-resize w-5 h-5 text-fg-subtle" />

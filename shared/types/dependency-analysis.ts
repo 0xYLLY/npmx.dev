@@ -19,7 +19,7 @@ export type OsvSeverityLevel = (typeof SEVERITY_LEVELS)[number] | 'unknown'
  * Counts by severity level
  */
 type SeverityCounts = Record<(typeof SEVERITY_LEVELS)[number], number>
-type VulnerabilityCounts = SeverityCounts & { total: number }
+export type VulnerabilityCounts = SeverityCounts & { total: number }
 
 /**
  * CVSS severity information from OSV
@@ -182,7 +182,11 @@ export interface VulnerabilityTreeResult {
   deprecatedPackages: DeprecatedPackageInfo[]
   /** Total packages analyzed */
   totalPackages: number
-  /** Number of packages that could not be checked (OSV query failed) */
+  /** The offline graph walk reached its request or depth limit. */
+  truncated?: boolean
+  /** Dependency requests without a resolved version, excluded from totalPackages. */
+  unresolvedPackages?: number
+  /** Number of dependency or advisory queries that could not be completed. */
   failedQueries: number
   /** Aggregated counts across all packages */
   totalCounts: VulnerabilityCounts

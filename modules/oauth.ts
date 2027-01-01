@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { getEnv } from '../config/env.ts'
+import { isAirgapBuild } from './airgap'
 
 export default defineNuxtModule({
   meta: {
@@ -22,7 +23,7 @@ export default defineNuxtModule({
     })
 
     // oxlint-disable-next-line eslint/no-underscore-dangle
-    if (nuxt.options._prepare || process.env.NUXT_SESSION_PASSWORD) {
+    if (nuxt.options._prepare || isAirgapBuild() || process.env.NUXT_SESSION_PASSWORD) {
       return
     }
 

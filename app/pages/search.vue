@@ -12,6 +12,7 @@ definePageMeta({
 })
 
 const route = useRoute()
+const { airgap } = useRuntimeConfig().public
 
 const { selectedPackages, showSelectionView, openSelectionView, closeSelectionView } =
   usePackageSelection()
@@ -59,7 +60,9 @@ const {
 } = useParsedSearchQuery(committedQuery)
 
 const versionStrippedQuery = computed(() =>
-  `${queryPackageName.value}${queryTrailing.value ?? ''}`.trim(),
+  airgap
+    ? committedQuery.value.trim()
+    : `${queryPackageName.value}${queryTrailing.value ?? ''}`.trim(),
 )
 
 // Track if page just loaded (for hiding "Searching..." during view transition)
@@ -152,7 +155,7 @@ const ALL_SORT_KEYS: SortKey[] = [
 // Disable sort keys the current provider can't meaningfully sort by
 const disabledSortKeys = computed<SortKey[]>(() => {
   const supported = PROVIDER_SORT_KEYS[searchProvider.value]
-  return ALL_SORT_KEYS.filter(k => !supported.has(k))
+  return ALL_SORT_KEYS.filter(k => !supported.has(k) || (airgap && k.startsWith('downloads-')))
 })
 
 // Minimal structured filters usage for search context (no client-side filtering)
@@ -210,6 +213,8 @@ watch(searchProvider, provider => {
 const {
   data: results,
   status,
+  refresh,
+  loadMoreFailed,
   isLoadingMore,
   hasMore,
   fetchMore,
@@ -224,6 +229,15 @@ const {
   }),
   { suggestions: true },
 )
+
+const inventory = computed(() => results.value?.catalog?.inventory)
+const partial = computed(() => Boolean(results.value?.catalog?.continuation))
+const catalogError = computed(() => airgap && (status.value === 'error' || loadMoreFailed.value))
+
+function continueSearch() {
+  if (status.value === 'error') return refresh()
+  return fetchMore(Math.max(requestedSize.value, (results.value?.objects.length ?? 0) + pageSize))
+}
 
 // Client-side sorted results for display
 // The search API already handles text filtering, so we only need to sort.
@@ -355,7 +369,8 @@ const canPublishToScope = computed(() => {
 
 // Show claim prompt when valid name, available, either not connected or connected and has permission
 const showClaimPrompt = computed(() => {
-  if (!isValidPackageName.value) return false
+  // Claiming publishes to the public npm registry, which air-gapped builds can't reach.
+  if (airgap || !isValidPackageName.value) return false
   if (isConnected.value && !canPublishToScope.value) return false
 
   const avail = packageAvailability.value
@@ -466,11 +481,6 @@ watch(displayResults, newResults => {
 
   // Navigate if first result matches the query that was entered
   const firstResult = newResults[0]
-  // eslint-disable-next-line no-console
-  console.log('[search] watcher fired', {
-    pending: pendingEnterQuery.value,
-    firstResult: firstResult?.package.name,
-  })
   if (firstResult?.package.name === pendingEnterQuery.value) {
     pendingEnterQuery.value = null
     navigateToPackage(firstResult.package.name)
@@ -603,6 +613,8 @@ const rawLiveRegionMessage = computed(() => {
   if (status.value === 'pending') {
     return ''
   }
+  if (catalogError.value) return $t('search.catalog_error')
+  if (partial.value) return $t('search.catalog_partial', { count: $n(resultCount.value) })
 
   if (visibleResults.value && displayResults.value.length > 0) {
     if (viewMode.value === 'table' || paginationMode.value === 'paginated') {
@@ -698,7 +710,7 @@ onBeforeUnmount(() => {
           <span class="i-lucide:arrow-left rtl-flip w-4 h-4" aria-hidden="true" />
           <span class="hidden sm:inline">{{ $t('nav.back') }}</span>
         </button>
-        <SearchProviderToggle v-else />
+        <SearchProviderToggle v-else-if="!airgap" />
       </div>
 
       <PackageSelectionView
@@ -758,6 +770,37 @@ onBeforeUnmount(() => {
               @click="claimPackageModalRef?.open()"
             >
               {{ $t('search.claim_button', { name: query }) }}
+            </button>
+          </div>
+
+          <div v-if="airgap && (inventory || catalogError)" class="mb-4 text-sm text-fg-muted">
+            <p v-if="inventory?.updatedAt">
+              {{ $t('search.inventory_date', { date: $d(new Date(inventory.updatedAt)) }) }}
+              <span v-if="inventory.state === 'stale'">{{ $t('search.inventory_stale') }}</span>
+            </p>
+            <p
+              v-else-if="inventory?.state === 'disabled' && results?.catalog?.source !== 'registry'"
+            >
+              {{ $t('search.catalog_limited') }}
+            </p>
+            <p v-if="catalogError">{{ $t('search.catalog_error') }}</p>
+            <p v-else-if="partial">
+              {{ $t('search.catalog_partial', { count: $n(resultCount) }) }}
+            </p>
+            <button
+              v-if="partial || catalogError"
+              type="button"
+              class="mt-2 underline cursor-pointer text-fg focus-visible:outline-accent/70"
+              :disabled="isLoadingMore || status === 'pending'"
+              @click="continueSearch"
+            >
+              {{
+                isLoadingMore
+                  ? $t('common.loading_more')
+                  : catalogError
+                    ? $t('common.try_again')
+                    : $t('search.catalog_continue')
+              }}
             </button>
           </div>
 
@@ -832,7 +875,10 @@ onBeforeUnmount(() => {
             </p>
           </div>
 
-          <div v-else-if="status === 'success' || status === 'error'" class="py-12">
+          <div
+            v-else-if="!partial && !catalogError && (status === 'success' || status === 'error')"
+            class="py-12"
+          >
             <p class="text-fg-muted font-mono mb-6 text-center">
               {{ $t('search.no_results', { query: versionStrippedQuery }) }}
             </p>
