@@ -56,6 +56,8 @@ onBeforeUnmount(() => {
 })
 
 const navExtraOffsetStyle = { '--package-nav-extra': '0px' }
+const headerActionClass =
+  'inline-flex items-center justify-center shrink-0 p-1 rounded text-fg-muted hover:text-accent hover:bg-fg/10 focus-visible:text-accent focus-visible:bg-fg/10 focus-visible:outline-accent/70 transition-colors duration-200'
 
 const { y: scrollY } = useScroll(window)
 const showScrollToTop = computed(() => scrollY.value > SCROLL_TO_TOP_THRESHOLD)
@@ -80,6 +82,14 @@ const { copied: copiedPkgVersion, copy: copyPkgVersion } = useClipboard({
   copiedDuring: 2000,
 })
 
+const packageSpec = computed(() =>
+  packageName.value && props.resolvedVersion ? `${packageName.value}@${props.resolvedVersion}` : '',
+)
+const { copied: copiedPkgSpec, copy: copyPkgSpec } = useClipboard({
+  source: packageSpec,
+  copiedDuring: 2000,
+})
+
 const publishTrustStatus = computed(
   () =>
     (props.resolvedVersion && props.pkg?.versions[props.resolvedVersion]?.trustStatus) || undefined,
@@ -100,6 +110,11 @@ const sourceLinkLabel = computed(() => {
 
 const { announce } = useCommandPalette()
 
+async function copyPackageSpec() {
+  await copyPkgSpec()
+  if (copiedPkgSpec.value) announce($t('command_palette.announcements.copied_to_clipboard'))
+}
+
 useCommandPaletteContextCommands(
   computed((): CommandPaletteContextCommandInput[] => {
     if (!packageName.value) return []
@@ -118,7 +133,7 @@ useCommandPaletteContextCommands(
       },
     ]
 
-    if (props.resolvedVersion) {
+    if (packageSpec.value) {
       commands.push({
         id: 'package-copy-version',
         group: 'package',
@@ -129,6 +144,14 @@ useCommandPaletteContextCommands(
           copyPkgVersion()
           announce($t('command_palette.announcements.copied_to_clipboard'))
         },
+      })
+      commands.push({
+        id: 'package-copy-spec',
+        group: 'package',
+        label: $t('package.copy_spec'),
+        keywords: [packageSpec.value],
+        iconClass: 'i-lucide:copy',
+        action: copyPackageSpec,
       })
     }
 
@@ -245,13 +268,15 @@ useShortcuts({
     <div class="flex items-baseline justify-between gap-x-2 gap-y-1 flex-wrap min-w-0">
       <div class="flex items-center gap-1.5 min-w-0">
         <h1
-          class="flex flex-row items-start min-w-0 font-mono text-lg sm:text-3xl font-medium break-words"
+          class="flex flex-wrap items-start min-w-0 font-mono text-lg sm:text-3xl font-medium break-words"
           :title="packageName"
           dir="ltr"
         >
           <CopyToClipboardButton
+            class="min-w-0"
             :copied="copiedPkgName"
             :copy-text="$t('package.copy_name')"
+            :aria-label-copy="$t('package.copy_name')"
             @click="copyPkgName()"
           >
             <LinkBase v-if="orgName" :to="{ name: 'org', params: { org: orgName } }">
@@ -262,19 +287,34 @@ useShortcuts({
               {{ orgName ? packageName.replace(`@${orgName}/`, '') : packageName }}
             </span>
           </CopyToClipboardButton>
-          <template v-if="requestedVersion && resolvedVersion">
-            <span class="text-fg-subtle">@</span>
+          <div v-if="requestedVersion && resolvedVersion" class="flex min-w-0 text-fg-subtle">
+            <span>@</span>
             <CopyToClipboardButton
               :copied="copiedPkgVersion"
               :copy-text="$t('package.copy_version')"
+              :aria-label-copy="$t('package.copy_version')"
               :title="resolvedVersion"
               @click="copyPkgVersion()"
-              class="text-fg-subtle"
+              class="min-w-0"
             >
               {{ resolvedVersion }}
             </CopyToClipboardButton>
-          </template>
+          </div>
         </h1>
+        <button
+          v-if="packageSpec"
+          type="button"
+          :aria-label="$t('package.copy_spec')"
+          :title="copiedPkgSpec ? $t('common.copied') : $t('package.copy_spec')"
+          :class="headerActionClass"
+          @click="copyPackageSpec"
+        >
+          <span
+            :class="copiedPkgSpec ? 'i-lucide:check text-accent' : 'i-lucide:copy'"
+            class="size-4 sm:size-5"
+            aria-hidden="true"
+          />
+        </button>
         <a
           v-if="sourceLink"
           :href="sourceLink.url"
@@ -282,7 +322,7 @@ useShortcuts({
           rel="noopener noreferrer"
           :aria-label="sourceLinkLabel"
           :title="sourceLinkLabel"
-          class="inline-flex items-center justify-center shrink-0 p-1 rounded text-fg-muted hover:text-accent hover:bg-fg/10 focus-visible:text-accent focus-visible:bg-fg/10 focus-visible:outline-accent/70 transition-colors duration-200"
+          :class="headerActionClass"
         >
           <span class="i-lucide:external-link rtl-flip size-4 sm:size-5" aria-hidden="true" />
         </a>

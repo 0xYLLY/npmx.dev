@@ -112,11 +112,15 @@ run `node --test --test-concurrency=1 test/airgap/registry.test.mjs`.
    class, internal image reference, npm registry URL and fixed registry
    destination IP. Use HTTPS with the correct base path, no embedded
    credentials, and a read-only registry account. Confirm the injected
-   trusted CA bundle includes its issuer. The package header's external
-   source link derives Artifactory's web tree URL automatically from
-   `NUXT_REGISTRY_URL` and can be customized with optional
-   `NUXT_REGISTRY_WEB_URL` (supporting `{name}`, `{encodedName}`, and
-   `{version}` placeholders).
+   trusted CA bundle includes its issuer. For Artifactory npm endpoints
+   (`/artifactory/api/npm/<repo>`), the package header opens the resolved
+   version in JFrog, even when the npmx URL omits the version.
+   To override the package link in the header and command palette, set
+   `NUXT_REGISTRY_WEB_URL` to a base URL or a template such as
+   `https://packages.example/ui/packages/npm:%2F%2F{encodedName}/{version}`.
+   For `@corp/ui`, `{encodedName}` expands to `@corp%2Fui` and `{name}`
+   expands to `@corp/ui`. Search and downloads still use `NUXT_REGISTRY_URL`.
+
 2. Provision Secret `npmx` through the cluster's secret manager. Supply
    independent random values of at least 32 bytes each for
    `NUXT_SESSION_PASSWORD` and `NUXT_IMAGE_PROXY_SECRET`. For authenticated

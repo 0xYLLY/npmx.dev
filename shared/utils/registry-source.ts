@@ -62,12 +62,6 @@ export function parsePrivateRegistryBaseUrl(registryUrl: string): string | null 
 }
 
 function inferCustomSourceLabel(parsed: URL): string {
-  if (
-    /artifactory|jfrog/i.test(parsed.hostname) ||
-    /\/(?:artifactory|ui\/(?:repos|packages))\//i.test(parsed.pathname)
-  ) {
-    return 'Artifactory'
-  }
   if (/\/-\/web\/detail(?:\/|$)/i.test(parsed.pathname)) {
     return 'Verdaccio'
   }
@@ -82,8 +76,7 @@ function inferCustomSourceLabel(parsed: URL): string {
 
 /**
  * Derive a browser-safe "source of truth" target for an air-gapped registry.
- * Supports an explicit `registryWebUrl` override/template and otherwise
- * maps Artifactory npm API URLs to Artifactory's UI repository tree.
+ * An explicit web URL or template overrides the link inferred from the registry API.
  */
 export function resolveAirgapRegistrySource(
   registryUrl: string,
@@ -109,14 +102,13 @@ export function resolveAirgapRegistrySource(
   if (!baseUrl) return null
 
   const parsed = new URL(baseUrl)
-  const artifactoryMatch = /^(.*?)\/artifactory\/api\/npm\/([^/]+)$/i.exec(parsed.pathname)
+  const artifactoryMatch = /^(.*?)\/artifactory\/api\/npm\/[^/]+$/i.exec(parsed.pathname)
   if (artifactoryMatch) {
     const prefix = artifactoryMatch[1] ?? ''
-    const repo = artifactoryMatch[2]!
     return {
       kind: 'artifactory',
-      baseUrl: `${parsed.origin}${prefix}/ui/repos/tree/General/${encodeURIComponent(repo)}`,
-      label: 'Artifactory',
+      baseUrl: `${parsed.origin}${prefix}/ui/packages/npm:%2F%2F`,
+      label: parsed.hostname,
     }
   }
 
@@ -190,12 +182,14 @@ export function buildPackageSourceLink(
   if (!source) return null
 
   if (source.kind !== 'custom') {
-    const pkgPath =
+    const name = encodePackageSegment(packageName)
+    // The Artifactory prefix already ends in the encoded npm:// scheme.
+    const url =
       source.kind === 'artifactory'
-        ? encodePackagePath(packageName)
-        : encodePackageSegment(packageName)
+        ? `${source.baseUrl}${name}/${encodeURIComponent(options.resolvedVersion ?? '')}`
+        : `${source.baseUrl}/${name}`
     return {
-      url: `${source.baseUrl}/${pkgPath}`,
+      url,
       label: source.label,
       kind: source.kind,
     }

@@ -110,21 +110,21 @@ describe('resolveAirgapRegistrySource and buildPackageSourceLink', () => {
     }
   })
 
-  it('auto-derives Artifactory web tree URLs from NUXT_REGISTRY_URL', () => {
+  it('links directly to the Artifactory npm package from NUXT_REGISTRY_URL', () => {
     const standard = resolveAirgapRegistrySource('https://artifactory.corp/artifactory/api/npm/npm')
     expect(standard).toEqual({
       kind: 'artifactory',
-      baseUrl: 'https://artifactory.corp/ui/repos/tree/General/npm',
-      label: 'Artifactory',
+      baseUrl: 'https://artifactory.corp/ui/packages/npm:%2F%2F',
+      label: 'artifactory.corp',
     })
     expect(buildPackageSourceLink('lodash', { airgap: true, source: standard })).toEqual({
-      url: 'https://artifactory.corp/ui/repos/tree/General/npm/lodash',
-      label: 'Artifactory',
+      url: 'https://artifactory.corp/ui/packages/npm:%2F%2Flodash/',
+      label: 'artifactory.corp',
       kind: 'artifactory',
     })
     expect(buildPackageSourceLink('@corp/ui', { airgap: true, source: standard })).toEqual({
-      url: 'https://artifactory.corp/ui/repos/tree/General/npm/@corp/ui',
-      label: 'Artifactory',
+      url: 'https://artifactory.corp/ui/packages/npm:%2F%2F@corp%2Fui/',
+      label: 'artifactory.corp',
       kind: 'artifactory',
     })
 
@@ -133,14 +133,49 @@ describe('resolveAirgapRegistrySource and buildPackageSourceLink', () => {
     )
     expect(prefixed).toEqual({
       kind: 'artifactory',
-      baseUrl: 'https://corp.local:8443/jfrog/ui/repos/tree/General/npm-virtual',
-      label: 'Artifactory',
+      baseUrl: 'https://corp.local:8443/jfrog/ui/packages/npm:%2F%2F',
+      label: 'corp.local',
     })
-    expect(buildPackageSourceLink('@corp/ui', { airgap: true, source: prefixed })).toEqual({
-      url: 'https://corp.local:8443/jfrog/ui/repos/tree/General/npm-virtual/@corp/ui',
-      label: 'Artifactory',
+    expect(
+      buildPackageSourceLink('@corp/ui', {
+        airgap: true,
+        source: prefixed,
+        requestedVersion: 'next',
+        resolvedVersion: '2.1.0-rc.1+test',
+      }),
+    ).toEqual({
+      url: 'https://corp.local:8443/jfrog/ui/packages/npm:%2F%2F@corp%2Fui/2.1.0-rc.1%2Btest',
+      label: 'corp.local',
       kind: 'artifactory',
     })
+  })
+
+  it('uses the configured web template for a scoped package and resolved version', () => {
+    const source = resolveAirgapRegistrySource(
+      'https://registry.corp/artifactory/api/npm/npm',
+      'https://packages.example.corp/ui/packages/npm:%2F%2F{encodedName}/{version}',
+    )
+    const link = buildPackageSourceLink('@tanstack/react-query', {
+      airgap: true,
+      source,
+      resolvedVersion: '5.109.0',
+    })
+    expect(link).toEqual({
+      kind: 'custom',
+      label: 'packages.example.corp',
+      url: 'https://packages.example.corp/ui/packages/npm:%2F%2F@tanstack%2Freact-query/5.109.0',
+    })
+  })
+
+  it('keeps the version and npm identifier out of generic registry URLs', () => {
+    const source = resolveAirgapRegistrySource('https://registry.internal/npm')
+    const link = buildPackageSourceLink('@corp/ui', {
+      airgap: true,
+      source,
+      requestedVersion: 'latest',
+      resolvedVersion: '2.1.0',
+    })
+    expect(link?.url).toBe('https://registry.internal/npm/@corp%2Fui')
   })
 
   it('falls back to the sanitized private registry base URL for generic registries', () => {
@@ -192,7 +227,7 @@ describe('resolveAirgapRegistrySource and buildPackageSourceLink', () => {
     expect(jfrogPackages).toEqual({
       kind: 'custom',
       template: 'https://jfrog.corp/ui/packages/npm/{name}/{version}',
-      label: 'Artifactory',
+      label: 'jfrog.corp',
     })
     expect(
       buildPackageSourceLink('@corp/ui', {
@@ -202,12 +237,12 @@ describe('resolveAirgapRegistrySource and buildPackageSourceLink', () => {
       }),
     ).toEqual({
       url: 'https://jfrog.corp/ui/packages/npm/@corp/ui/2.1.0',
-      label: 'Artifactory',
+      label: 'jfrog.corp',
       kind: 'custom',
     })
     expect(buildPackageSourceLink('@corp/ui', { airgap: true, source: jfrogPackages })).toEqual({
       url: 'https://jfrog.corp/ui/packages/npm/@corp/ui',
-      label: 'Artifactory',
+      label: 'jfrog.corp',
       kind: 'custom',
     })
 
@@ -230,10 +265,10 @@ describe('resolveAirgapRegistrySource and buildPackageSourceLink', () => {
       'https://repo.corp/artifactory/api/npm/npm-virtual',
       'https://repo.corp/artifactory/webapp/#/artifacts/tree/General/npm-virtual/{name}',
     )
-    expect(artifactory6?.label).toBe('Artifactory')
+    expect(artifactory6?.label).toBe('repo.corp')
     expect(buildPackageSourceLink('vue', { airgap: true, source: artifactory6 })).toEqual({
       url: 'https://repo.corp/artifactory/webapp/#/artifacts/tree/General/npm-virtual/vue',
-      label: 'Artifactory',
+      label: 'repo.corp',
       kind: 'custom',
     })
   })
@@ -297,8 +332,8 @@ describe('airgap source handler and SSR plugin', () => {
     expect(result).toEqual({
       source: {
         kind: 'artifactory',
-        baseUrl: 'https://artifactory.corp/ui/repos/tree/General/npm',
-        label: 'Artifactory',
+        baseUrl: 'https://artifactory.corp/ui/packages/npm:%2F%2F',
+        label: 'artifactory.corp',
       },
     })
     expect(JSON.stringify(result)).not.toContain('secret-token-should-never-leak')
@@ -313,7 +348,7 @@ describe('airgap source handler and SSR plugin', () => {
     })
     vi.stubGlobal('useRuntimeConfig', () => ({
       registryUrl: 'https://artifactory.corp/artifactory/api/npm/npm',
-      registryWebUrl: '',
+      registryWebUrl: 'https://packages.corp/jfrog/ui/packages/npm:%2F%2F{encodedName}/{version}',
       registryToken: 'secret-token-should-never-leak',
     }))
 
@@ -324,9 +359,9 @@ describe('airgap source handler and SSR plugin', () => {
     expect(state.value).toEqual({
       ready: true,
       source: {
-        kind: 'artifactory',
-        baseUrl: 'https://artifactory.corp/ui/repos/tree/General/npm',
-        label: 'Artifactory',
+        kind: 'custom',
+        template: 'https://packages.corp/jfrog/ui/packages/npm:%2F%2F{encodedName}/{version}',
+        label: 'packages.corp',
       },
     })
     expect(JSON.stringify(state.value)).not.toContain('secret-token-should-never-leak')

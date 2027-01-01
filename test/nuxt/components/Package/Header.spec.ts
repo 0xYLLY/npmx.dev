@@ -78,6 +78,7 @@ describe('PackageHeader version display', () => {
 
   afterEach(() => {
     wrapper?.unmount()
+    vi.restoreAllMocks()
     useRuntimeConfig().public.airgap = originalAirgap
     useState<AirgapRegistrySourceState>(AIRGAP_REGISTRY_SOURCE_STATE_KEY).value = {
       ready: false,
@@ -119,6 +120,37 @@ describe('PackageHeader version display', () => {
     expect(copyButtonLabels.some(text => text.includes('Copy package version'))).toBe(true)
   })
 
+  it.each([
+    { name: 'vue', orgName: null, requestedVersion: null },
+    { name: '@corp/ui', orgName: 'corp', requestedVersion: 'latest' },
+  ])(
+    'copies the resolved spec for $name from the header and palette',
+    async ({ name, orgName, requestedVersion }) => {
+      const copied = vi.fn()
+      vi.spyOn(navigator.clipboard, 'write').mockImplementation(async items => {
+        copied(await (await items[0]!.getType('text/plain')).text())
+      })
+      vi.spyOn(document, 'execCommand').mockImplementation(command => {
+        if (command === 'copy') copied((document.activeElement as HTMLTextAreaElement).value)
+        return true
+      })
+      setRoute({ packageName: name, orgName, requestedVersion })
+      wrapper = await mountHeader(name)
+
+      await wrapper.get('button[aria-label="Copy package name and version"]').trigger('click')
+      await vi.waitFor(() => expect(copied).toHaveBeenCalledWith(`${name}@3.5.0`))
+
+      const palette = useCommandPalette()
+      const copySpec = palette.contextCommands.value
+        .flatMap(entry => entry.commands)
+        .find(command => command.id === 'package-copy-spec')
+      expect(copySpec).toBeDefined()
+      await palette.resolveContextCommandAction(copySpec!.actionId)!()
+      expect(copied).toHaveBeenCalledTimes(2)
+      expect(copied).toHaveBeenLastCalledWith(`${name}@3.5.0`)
+    },
+  )
+
   it('shows the resolved version for a dist-tag request (e.g. /v/latest)', async () => {
     // requestedVersion is the raw URL segment ("latest"); resolvedVersion is the concrete number
     setRoute({ requestedVersion: 'latest' })
@@ -141,6 +173,8 @@ describe('PackageHeader version display', () => {
       .map(command => command.id)
     expect(commandIds).toContain('package-copy-name')
     expect(commandIds).not.toContain('package-copy-version')
+    expect(commandIds).not.toContain('package-copy-spec')
+    expect(wrapper.find('button[aria-label="Copy package name and version"]').exists()).toBe(false)
   })
 
   it('renders the external npm arrow outside the heading without explicit version', async () => {
@@ -175,29 +209,30 @@ describe('PackageHeader version display', () => {
     expect(sourceArrow.attributes('href')).toBe('https://www.npmjs.com/package/@nuxt/kit')
   })
 
-  it('links to Artifactory and registers the palette link in airgap mode', async () => {
+  it('links the header and palette to the resolved Artifactory release on an unversioned route', async () => {
     useRuntimeConfig().public.airgap = true
     useState<AirgapRegistrySourceState>(AIRGAP_REGISTRY_SOURCE_STATE_KEY).value = {
       ready: true,
       source: {
         kind: 'artifactory',
-        baseUrl: 'https://artifactory.corp/ui/repos/tree/General/npm',
-        label: 'Artifactory',
+        baseUrl: 'https://packages.example.corp/ui/packages/npm:%2F%2F',
+        label: 'packages.example.corp',
       },
     }
     setRoute({ packageName: '@corp/ui', orgName: 'corp', requestedVersion: null })
 
     wrapper = await mountHeader('@corp/ui')
 
-    const sourceArrow = wrapper.get('a[aria-label="View on Artifactory"]')
+    const sourceArrow = wrapper.get('a[aria-label="View on packages.example.corp"]')
+    expect(sourceArrow.attributes('title')).toBe('View on packages.example.corp')
     expect(sourceArrow.attributes('href')).toBe(
-      'https://artifactory.corp/ui/repos/tree/General/npm/@corp/ui',
+      'https://packages.example.corp/ui/packages/npm:%2F%2F@corp%2Fui/3.5.0',
     )
 
-    const commandIds = useCommandPalette()
+    const registryLink = useCommandPalette()
       .contextCommands.value.flatMap(entry => entry.commands)
-      .map(command => command.id)
-    expect(commandIds).toContain('package-link-registry')
+      .find(command => command.id === 'package-link-registry')
+    expect(registryLink?.href).toBe(sourceArrow.attributes('href'))
   })
 
   it('fetches /_airgap/source on a cold client-only load in airgap mode', async () => {

@@ -1426,6 +1426,9 @@
         "copy_version": {
           "type": "string"
         },
+        "copy_spec": {
+          "type": "string"
+        },
         "deprecation": {
           "type": "object",
           "properties": {
